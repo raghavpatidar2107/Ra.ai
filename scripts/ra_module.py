@@ -236,7 +236,9 @@ async def _async_main(argv: list[str] | None = None) -> int:
             for name, spec in registry.get("modules", {}).items():
                 installed = (VENVS_DIR / name).is_dir()
                 state = "installed" if installed else spec.get("install_type", "on-demand")
-                print(f"{name:<14} [{spec.get('license', '?')}] ({state}) — {spec.get('description', '')}")
+                lic = spec.get("license", "?")
+                desc = spec.get("description", "")
+                print(f"{name:<14} [{lic}] ({state}) - {desc}")
             return 0
         if args.command == "match":
             registry, _ = await _load_registry_and_policy()

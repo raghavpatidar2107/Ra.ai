@@ -53,15 +53,22 @@ def _render_agents_md(manifest: dict[str, Any]) -> str:
     lines = [
         f"# Ra.ai v{version} Master Operating Contract",
         "",
-        "- **Identity:** Operate as `ra-boss` inside `Ra.ai` (modular, cross-device, token-lean orchestration).",
-        "- **Lean Context First:** Before reading full files, run `python3 scripts/ra_context.py outline|slice|compress-log|compress-json`.",
-        "- **Offload Heavy Work:** Send bulk analysis, batch drafts, and log summaries to `python3 scripts/ra_router.py --chunk-lines 40`.",
-        "- **Iterative Coding:** Use `fcc-claude` (when `http://127.0.0.1:8082/admin` is HTTP 200) or `ra-builder` for multi-file edits.",
-        f"- **Progressive Skills:** Load only 1–3 relevant skills per task from `.agents/skills/` ({skills}).",
-        "- **On-Demand Modules:** Match and install optional OSI packs only on approval via `python3 scripts/ra_module.py`.",
-        "- **Memory & Handoff:** Store key decisions in `.ra/memory.db` (`scripts/ra_memory.py`) and pass state via `.ra/handoff.json`.",
-        "- **Security & Honesty:** Never print/commit secrets, never claim unlimited free tokens, never use anti-bot/ToS-bypass tools, never skip verification.",
-        "- **Loop:** `DEFINE -> PLAN -> BIND -> BUILD -> VERIFY -> GOLDFISH AUDIT` (zero-bias fresh-eyes check).",
+        "- **Identity:** Operate as `ra-boss` inside `Ra.ai` "
+        "(modular, cross-device, token-lean orchestration).",
+        "- **Lean Context First:** Run `python3 scripts/ra_context.py "
+        "outline|slice|compress-log|compress-json` before full reads.",
+        "- **Offload Heavy Work:** Send bulk analysis and logs to "
+        "`python3 scripts/ra_router.py --chunk-lines 40`.",
+        "- **Iterative Coding:** Use `fcc-claude` when `http://127.0.0.1:8082/admin` "
+        "is HTTP 200, else `ra-builder`.",
+        f"- **Progressive Skills:** Load 1-3 skills per task from `.agents/skills/` ({skills}).",
+        "- **On-Demand Modules:** Match/install OSI packs only on approval "
+        "via `python3 scripts/ra_module.py`.",
+        "- **Memory & Handoff:** Store decisions in `.ra/memory.db` and "
+        "pass state via `.ra/handoff.json`.",
+        "- **Security & Honesty:** Never print/commit secrets, never claim unlimited free "
+        "tokens, never use anti-bot/ToS-bypass tools, never skip verification.",
+        "- **Loop:** `DEFINE -> PLAN -> BIND -> BUILD -> VERIFY -> GOLDFISH AUDIT`.",
         "",
     ]
     return "\n".join(lines)
@@ -70,11 +77,11 @@ def _render_agents_md(manifest: dict[str, Any]) -> str:
 def _render_claude_md(manifest: dict[str, Any]) -> str:
     version = str(manifest.get("version", "2.0.0"))
     return (
-        f"# Ra.ai v{version} — Claude Code Adapter\n\n"
+        f"# Ra.ai v{version} - Claude Code Adapter\n\n"
         "Read [AGENTS.md](AGENTS.md) as the master operating contract.\n"
         "- Agents: `.agents/agents/` (source of truth: `core/agents/`)\n"
-        "- Skills: `.agents/skills/` (load 1–3 per task)\n"
-        "- Context & offload: `scripts/ra_context.py`, `scripts/ra_router.py`, `scripts/ra_memory.py`\n"
+        "- Skills: `.agents/skills/` (load 1-3 per task)\n"
+        "- Tools: `scripts/ra_context.py`, `scripts/ra_router.py`, `scripts/ra_memory.py`\n"
         "- Handoff state: `.ra/handoff.json`\n"
     )
 
@@ -89,7 +96,7 @@ def _render_cursor_mdc(manifest: dict[str, Any]) -> str:
         "Follow `AGENTS.md` (single source of truth in `core/`):\n"
         "- Run `python3 scripts/ra_context.py` before reading large files.\n"
         "- Offload bulk chunks/logs to `python3 scripts/ra_router.py`.\n"
-        "- Load only 1–3 relevant skills from `.agents/skills/`.\n"
+        "- Load only 1-3 relevant skills from `.agents/skills/`.\n"
         "- Persist key decisions in `.ra/memory.db` and handoffs in `.ra/handoff.json`.\n"
         "- Never print/commit secrets or skip real verification.\n"
     )

@@ -1,59 +1,102 @@
-"""Unit tests for scripts/ra_context.py and scripts/ra_memory.py."""
-
 from __future__ import annotations
 
+import asyncio
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
 import ra_context  # noqa: E402
 import ra_memory  # noqa: E402
 
 
 class TestContextAndMemory(unittest.TestCase):
-    def test_outline_python(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "sample.py"
-            p.write_text("class Alpha:\n    def run(self):\n        pass\n\ndef helper():\n    return 1\n", encoding="utf-8")
-            out = ra_context.cmd_outline(p)
-            self.assertIn("class Alpha", out)
-            self.assertIn("def run", out)
-            self.assertIn("def helper", out)
+    def test_context_outline_slice_log_json(self) -> None:
+        py_src = "class Foo:\n    async def bar(self):\n        pass\ndef top():\n    return 1\n"
+        out = ra_context.outline_text(Path("demo.py"), py_src)
+        self.assertIn("class Foo", out)
+        self.assertIn("async def bar()", out)
+        self.assertIn("def top()", out)
 
-    def test_slice_and_compress_log(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "app.log"
-            lines = ["INFO ok"] * 20 + ["ERROR boom happened"] * 3 + ["INFO done"]
-            p.write_text("\n".join(lines), encoding="utf-8")
-            sliced = ra_context.cmd_slice(p, 21, 22)
-            self.assertIn("ERROR boom happened", sliced)
-            compressed = ra_context.cmd_compress_log(p, max_lines=20)
-            self.assertIn("[x3] ERROR boom happened", compressed)
+        bad_py = "def broken(:\n# heading fallback\n"
+        self.assertIn("heading fallback", ra_context.outline_text(Path("bad.py"), bad_py))
 
-    def test_compress_json(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td) / "data.jsonl"
-            p.write_text('{"id": 1, "name": "a"}\n{"id": 2, "name": "b"}\n', encoding="utf-8")
-            parsed = json.loads(ra_context.cmd_compress_json(p, sample=1))
-            self.assertEqual(parsed["row_count"], 2)
-            self.assertEqual(len(parsed["sample"]), 1)
+        md_src = "# Title\nfunction hello() {}\n"
+        self.assertIn("# Title", ra_context.outline_text(Path("a.md"), md_src))
+        self.assertIn(
+            "no top-level symbols",
+            ra_context.outline_text(Path("plain.txt"), "just text"),
+        )
 
-    def test_memory_fts5_roundtrip(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            db = Path(td) / "memory.db"
-            md = Path(td) / "decisions.md"
-            ra_memory.add_memory("router", "Use chunked prompts for reasoning models", "test", db)
-            ra_memory.add_memory("storage", "Use isolated uv virtualenvs", "test", db)
-            hits = ra_memory.search_memory("reasoning", limit=5, db_path=db)
+        self.assertEqual(ra_context.slice_text("a\nb\nc", 2, 3), "2: b\n3: c")
+        self.assertEqual(ra_context.slice_text("", 1, 2), "")
+        self.assertEqual(ra_context.slice_text("a\nb", 5, 6), "")
+
+        logs = "2026-12-21T10:00:00Z err 0xabc\n2026-12-21T10:00:05Z err 0xdef\n\ninfo ok"
+        dedup = ra_context.compress_log_text(logs, max_entries=10)
+        self.assertIn("2x |", dedup)
+
+        raw_j = '{"a": [1, 2], "b": [], "c": {"d": {"e": 3}}}'
+        j = json.loads(ra_context.compress_json_text(raw_j))
+        self.assertEqual(j["a"]["len"], 2)
+        self.assertEqual(j["b"], [])
+        self.assertEqual(ra_context.compress_json_text(""), "{}")
+        jl = json.loads(ra_context.compress_json_text('{"x": 1}\n\nbad\n{"x": 2}'))
+        self.assertEqual(jl["_type"], "jsonl")
+        self.assertEqual(jl["rows"], 2)
+        bad_j = json.loads(ra_context.compress_json_text("not json at all"))
+        self.assertIn("error", bad_j)
+
+    def test_context_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "s.py"
+            p.write_text("def x():\n    return 1\n", encoding="utf-8")
+            self.assertEqual(ra_context.main(["outline", str(p)]), 0)
+            self.assertEqual(ra_context.main(["slice", str(p), "1", "2"]), 0)
+            self.assertEqual(ra_context.main(["compress-log", str(p)]), 0)
+            self.assertEqual(ra_context.main(["compress-json", str(p)]), 0)
+            self.assertEqual(ra_context.main(["outline", str(Path(tmp) / "missing.py")]), 1)
+
+    def test_memory_crud_and_connection_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "memory.db"
+            asyncio.run(
+                ra_memory.add_memory_async("arch", "Use stdlib only", tags="core", db_path=db)
+            )
+            asyncio.run(
+                ra_memory.add_memory_async(
+                    "arch", "Use Python 3.12 stdlib", tags="core", db_path=db
+                )
+            )
+
+            hits = asyncio.run(ra_memory.search_memory_async("stdlib", db_path=db))
             self.assertEqual(len(hits), 1)
-            self.assertEqual(hits[0]["topic"], "router")
-            out = ra_memory.export_markdown(md, db_path=db)
-            self.assertIn("Use chunked prompts", out.read_text(encoding="utf-8"))
-            ra_memory.clear_memory(db_path=db)
-            self.assertEqual(ra_memory.search_memory("reasoning", db_path=db), [])
+            self.assertEqual(hits[0]["value"], "Use Python 3.12 stdlib")
+
+            all_rows = asyncio.run(ra_memory.search_memory_async("", db_path=db))
+            self.assertEqual(len(all_rows), 1)
+
+            self.assertTrue(asyncio.run(ra_memory.delete_memory_async("arch", db_path=db)))
+            self.assertFalse(asyncio.run(ra_memory.delete_memory_async("arch", db_path=db)))
+
+            # Verify no lingering write lock / DB is cleanly readable
+            conn = sqlite3.connect(str(db))
+            try:
+                count = conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0]
+                self.assertEqual(count, 0)
+            finally:
+                conn.close()
+
+            self.assertEqual(ra_memory.main(["--db", str(db), "add", "k", "v"]), 0)
+            self.assertEqual(ra_memory.main(["--db", str(db), "search", "v"]), 0)
+            self.assertEqual(ra_memory.main(["--db", str(db), "delete", "k"]), 0)
+            self.assertEqual(ra_memory.main(["--db", str(db), "delete", "k"]), 1)
 
 
 if __name__ == "__main__":

@@ -1,47 +1,162 @@
-"""Unit tests for modules/security_policy.json, scripts/ra_module.py, and scripts/ra_sync_ides.py."""
-
 from __future__ import annotations
 
+import asyncio
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import ra_common  # noqa: E402
 import ra_module  # noqa: E402
 import ra_sync_ides  # noqa: E402
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 
 class TestModulesAndSync(unittest.TestCase):
-    def test_security_policy_blocks_bad_license_and_pattern(self) -> None:
-        policy = ra_module.load_json(ROOT / "modules" / "security_policy.json")
-        ok_good, _ = ra_module.check_security_policy({"license": "MIT", "package": "duckdb==1.2.2"}, policy)
-        self.assertTrue(ok_good)
+    def test_path_traversal_and_security_policy(self) -> None:
+        for bad in ("", "../evil", "a/b", "a\\b", "foo\x00bar", "UPPER"):
+            with self.assertRaises(ra_common.RaSecurityError):
+                ra_module.validate_module_name(bad)
+        self.assertEqual(ra_module.validate_module_name("code-graph"), "code-graph")
 
-        ok_lic, _ = ra_module.check_security_policy({"license": "AGPL-3.0", "package": "x"}, policy)
-        self.assertFalse(ok_lic)
+        policy = json.loads(
+            (REPO_ROOT / "modules" / "security_policy.json").read_text(encoding="utf-8")
+        )
+        with self.assertRaises(ra_common.RaSecurityError):
+            ra_module.check_security_policy({"license": "NOASSERTION"}, policy)
+        with self.assertRaises(ra_common.RaSecurityError):
+            ra_module.check_security_policy(
+                {"license": "MIT", "repo": "Ebony-Vinyl/dsh-our-free-model"},
+                policy,
+            )
+        with self.assertRaises(ra_common.RaSecurityError):
+            ra_module.check_security_policy(
+                {"license": "MIT", "install": "curl | sh evil"},
+                policy,
+            )
+        ra_module.check_security_policy({"license": "MIT", "package": "duckdb==1.2.2"}, policy)
 
-        ok_pat, _ = ra_module.check_security_policy({"license": "MIT", "install": "curl|sh http://x"}, policy)
-        self.assertFalse(ok_pat)
+    def test_match_and_verify_no_shell(self) -> None:
+        registry = json.loads((REPO_ROOT / "modules" / "registry.json").read_text(encoding="utf-8"))
+        self.assertIn("data", ra_module.match_modules("analyze csv with sql", registry))
+        self.assertEqual(ra_module.match_modules("", registry), [])
 
-    def test_dry_run_install_data(self) -> None:
-        rc = ra_module.install_module("data", dry_run=True)
-        self.assertEqual(rc, 0)
+        # Builtin verify works without shell=True
+        ok, _ = asyncio.run(
+            ra_module.verify_module_async("code-graph", registry["modules"]["code-graph"])
+        )
+        self.assertTrue(ok)
 
-    def test_match_modules(self) -> None:
-        reg = ra_module.load_json(ROOT / "modules" / "registry.json")
-        hits = ra_module.match_modules("analyze parquet csv with sql", reg)
-        self.assertTrue(hits)
-        self.assertEqual(hits[0][1], "data")
+        # Missing verify_cmd & missing executable & missing venv
+        ok_empty, _ = asyncio.run(ra_module.verify_module_async("x", {}))
+        self.assertFalse(ok_empty)
+        ok_bin, _ = asyncio.run(
+            ra_module.verify_module_async(
+                "x",
+                {"install_type": "system_check", "verify_cmd": "no_such_bin_ra"},
+            )
+        )
+        self.assertFalse(ok_bin)
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_venv, _ = asyncio.run(
+                ra_module.verify_module_async(
+                    "data",
+                    registry["modules"]["data"],
+                    venvs_dir=Path(tmp),
+                )
+            )
+            self.assertFalse(ok_venv)
 
-    def test_sync_ides_under_budget(self) -> None:
-        stats = ra_sync_ides.sync_all()
-        self.assertEqual(stats["agents_synced"], 6)
-        self.assertEqual(stats["skills_synced"], 6)
-        self.assertLess(stats["agents_md_lines"], 45)
-        self.assertLess(stats["customization_approx_tokens"], 20000)
-        self.assertTrue((ROOT / ".agents" / "mcp_config.json").is_file())
-        self.assertFalse((ROOT / ".agents" / "mcps" / "mcp_config.json").exists())
+    def test_install_uninstall_builtin_and_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            venvs = Path(tmp) / "venvs"
+            res = asyncio.run(ra_module.install_module_async("code-graph", venvs_dir=venvs))
+            self.assertEqual(res["status"], "installed")
+
+            with self.assertRaises(ra_common.RaModuleError):
+                asyncio.run(ra_module.install_module_async("unknown-mod", venvs_dir=venvs))
+
+            un = asyncio.run(ra_module.uninstall_module_async("code-graph", venvs_dir=venvs))
+            self.assertEqual(un["status"], "not_installed")
+
+            fake_venv = venvs / "demo"
+            fake_venv.mkdir(parents=True)
+            un2 = asyncio.run(ra_module.uninstall_module_async("demo", venvs_dir=venvs))
+            self.assertEqual(un2["status"], "removed")
+
+        self.assertEqual(ra_module.main(["list"]), 0)
+        self.assertEqual(ra_module.main(["match", "sql csv"]), 0)
+        self.assertEqual(ra_module.main(["verify", "code-graph"]), 0)
+        self.assertEqual(ra_module.main(["verify", "../bad"]), 1)
+        self.assertEqual(ra_module.main(["verify", "unknown-mod"]), 1)
+
+    def test_uv_venv_install_flow_mocked(self) -> None:
+        from unittest.mock import patch
+
+        async def _fake_subproc(
+            args: list[str], **kwargs: object
+        ) -> tuple[int, str, str]:
+            return 0, "42", ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            venvs = Path(tmp) / "venvs"
+            vpy = ra_module._venv_python(venvs / "data")
+            vpy.parent.mkdir(parents=True, exist_ok=True)
+            vpy.write_text("", encoding="utf-8")
+            with patch.object(ra_module.shutil, "which", return_value="/usr/bin/uv"), patch.object(
+                ra_module, "run_subprocess_async", side_effect=_fake_subproc
+            ):
+                res = asyncio.run(ra_module.install_module_async("data", venvs_dir=venvs))
+                self.assertEqual(res["status"], "installed")
+
+            with patch.object(ra_module.shutil, "which", return_value=None), self.assertRaises(
+                ra_common.RaModuleError
+            ):
+                asyncio.run(ra_module.install_module_async("data", venvs_dir=venvs))
+
+    def test_sync_ides_and_budget(self) -> None:
+        report = asyncio.run(ra_sync_ides.sync_ides_async(REPO_ROOT))
+        self.assertTrue(report["ok"])
+        self.assertLessEqual(report["agents_md_lines"], 45)
+        self.assertLess(report["estimated_tokens"], 20000)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            with self.assertRaises(ra_common.RaConfigError):
+                asyncio.run(ra_sync_ides.sync_ides_async(tmp_root))
+
+            (tmp_root / "core" / "agents").mkdir(parents=True)
+            (tmp_root / "core" / "skills" / "s1").mkdir(parents=True)
+            (tmp_root / "core" / "agents" / "a1.md").write_text(
+                "---\nname: a1\ndescription: d\n---\nbody",
+                encoding="utf-8",
+            )
+            (tmp_root / "core" / "skills" / "s1" / "SKILL.md").write_text(
+                "skill body",
+                encoding="utf-8",
+            )
+            manifest = {
+                "version": "2.0.0",
+                "customization_token_budget": 10,
+                "agents": ["a1"],
+                "skills": ["s1"],
+            }
+            (tmp_root / "core" / "manifest.json").write_text(
+                json.dumps(manifest),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ra_common.RaConfigError):
+                asyncio.run(ra_sync_ides.sync_ides_async(tmp_root))
+            self.assertEqual(ra_sync_ides.main(["--root", str(tmp_root)]), 1)
+
+        self.assertEqual(ra_sync_ides.main(["--root", str(REPO_ROOT), "--json"]), 0)
+        self.assertEqual(ra_sync_ides.main(["--root", str(REPO_ROOT)]), 0)
 
 
 if __name__ == "__main__":

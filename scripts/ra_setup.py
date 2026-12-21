@@ -184,10 +184,10 @@ async def run_setup_wizard_async(
         want_add = input_fn("Add free provider API key(s) now? [y/N]: ").strip().lower()
         if want_add not in {"y", "yes"}:
             output_fn(
-                "Skipping API keys. Note: you miss free multi-provider offload & automatic failover."
+                "Skipping API keys. Note: you miss free multi-provider offload & failover."
             )
             output_fn(
-                "Core local tools (ra_context, ra_memory, ra_module) and IDE built-in model still work 100%."
+                "Core local tools (ra_context, ra_memory, ra_module) and IDE model still work."
             )
             updates["RA_MAX_PROVIDERS"] = str(max_apis)
         else:
@@ -204,7 +204,10 @@ async def run_setup_wizard_async(
                         if "live_free_models" in row
                         else ""
                     )
-                    output_fn(f"  {idx}. {row['name']} ({row['default_model']}) — {row['signup_url']}{extra}")
+                    output_fn(
+                        f"  {idx}. {row['name']} ({row['default_model']}) "
+                        f"- {row['signup_url']}{extra}"
+                    )
                 open_ans = input_fn("Open signup URLs in browser? [y/N]: ").strip().lower()
                 if open_ans in {"y", "yes"}:
                     for name in available[:remaining]:
@@ -252,7 +255,9 @@ async def run_setup_wizard_async(
         output_fn("Optional CLI status:")
         for cli, present in cli_status.items():
             output_fn(f"  {cli:<12} {'installed' if present else 'not installed'}")
-        output_fn("Note: GUI IDEs like Cursor download separately and auto-read .cursor/rules/ra-ai.mdc.")
+        output_fn(
+            "Note: GUI IDEs like Cursor download separately and read .cursor/rules/ra-ai.mdc."
+        )
 
     sync_res = await ra_sync_ides.sync_ides_async(root)
     doc_res = await ra_doctor.run_doctor_async(root, env=merged_env)

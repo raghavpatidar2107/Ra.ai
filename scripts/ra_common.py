@@ -131,16 +131,16 @@ class RetryPolicy:
     def delay_for(self, attempt_index: int) -> float:
         raw: float = min(self.max_delay, self.base_delay * (2**attempt_index))
         spread = raw * self.jitter
-        return max(0.0, raw + random.uniform(-spread, spread))
+        return max(0.0, raw + random.uniform(-spread, spread))  # noqa: S311
 
 
-async def retry_async(
-    func: Callable[[], Awaitable[T]],
+async def retry_async[R](
+    func: Callable[[], Awaitable[R]],
     *,
     policy: RetryPolicy | None = None,
     retry_if: Callable[[BaseException], bool] | None = None,
     sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
-) -> T:
+) -> R:
     """Execute an async callable with exponential backoff and jitter."""
     cfg = policy or RetryPolicy()
     if cfg.attempts < 1:
@@ -291,7 +291,10 @@ def _http_request_sync(
     except TimeoutError as exc:
         raise RaTimeoutError(f"HTTP timeout for {url}: {exc}") from exc
     except urllib.error.URLError as exc:
-        raise RaProviderError(f"HTTP connection error for {url}: {exc.reason}", retryable=True) from exc
+        raise RaProviderError(
+            f"HTTP connection error for {url}: {exc.reason}",
+            retryable=True,
+        ) from exc
 
 
 async def http_request_async(
@@ -340,13 +343,17 @@ async def run_subprocess_async(
     except TimeoutError as exc:
         raise RaTimeoutError(f"Command timed out after {timeout}s: {args[0]}") from exc
     rc = proc.returncode if proc.returncode is not None else -1
-    return rc, stdout_b.decode("utf-8", errors="replace"), stderr_b.decode("utf-8", errors="replace")
+    return (
+        rc,
+        stdout_b.decode("utf-8", errors="replace"),
+        stderr_b.decode("utf-8", errors="replace"),
+    )
 
 
-async def run_sqlite_async(db_path: Path, fn: Callable[[sqlite3.Connection], T]) -> T:
+async def run_sqlite_async[R](db_path: Path, fn: Callable[[sqlite3.Connection], R]) -> R:
     """Run a sqlite3 callback in a worker thread with guaranteed connection closing."""
 
-    def _run() -> T:
+    def _run() -> R:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(db_path))
         try:
@@ -364,7 +371,9 @@ def detect_host_ram_gib() -> float:
         if hasattr(os, "sysconf"):
             pages = os.sysconf("SC_PHYS_PAGES")
             page_size = os.sysconf("SC_PAGE_SIZE")
-            if isinstance(pages, int) and isinstance(page_size, int) and pages > 0 and page_size > 0:
+            valid_pages = isinstance(pages, int) and pages > 0
+            valid_size = isinstance(page_size, int) and page_size > 0
+            if valid_pages and valid_size:
                 return (pages * page_size) / (1024**3)
     except (ValueError, OSError):
         pass
