@@ -1,0 +1,23 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs & runtime artifacts
+*.log
+.ra/memory.db
+.ra/memory.db-*
+.ra/cache/
+.ra/handoff.json
+
+# Isolated on-demand module installs
+tools/
+
+# Python / Node caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+.DS_Store
