@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "modules": {
     "data": {
       "description": "CPU-friendly local analytical SQL engine for CSV, JSON, and Parquet.",
@@ -11,7 +11,7 @@
       "verify_cmd": "python -c \"import duckdb; print(duckdb.sql('SELECT 42 AS ok').fetchone()[0])\""
     },
     "web-extract": {
-      "description": "Lawful public-page markdown and structured web extraction.",
+      "description": "Lawful public-page markdown and structured web extraction (preferred over AGPL alternatives).",
       "keywords": ["crawl", "extract", "webpage", "markdown", "research", "scrape"],
       "install_type": "uv_venv",
       "package": "crawl4ai==0.6.3",
@@ -20,7 +20,7 @@
       "verify_cmd": "python -c \"import crawl4ai; print('crawl4ai_ok')\""
     },
     "code-graph": {
-      "description": "Built-in Ra.ai Python AST import and function call graph helper.",
+      "description": "Built-in Ra.ai deterministic local Python AST import and function call graph analyzer.",
       "keywords": ["ast", "graph", "imports", "architecture", "refactor", "symbols"],
       "install_type": "builtin",
       "package": "scripts/ra_context.py",
@@ -28,8 +28,26 @@
       "requires_gpu": false,
       "verify_cmd": "python3 scripts/ra_context.py outline scripts/ra_router.py"
     },
+    "rust-search": {
+      "description": "Fast local BM25/code search binary check (ripgrep / xerj).",
+      "keywords": ["search", "grep", "ripgrep", "bm25", "fast", "index", "rust"],
+      "install_type": "system_check",
+      "package": "rg",
+      "license": "Apache-2.0",
+      "requires_gpu": false,
+      "verify_cmd": "rg --version"
+    },
+    "ui-design": {
+      "description": "Structured DESIGN.md design-token scaffold and token-budget checker.",
+      "keywords": ["design", "tokens", "ui", "theme", "css", "a11y", "design-md"],
+      "install_type": "builtin",
+      "package": "core/skills/ra-ui-craft/SKILL.md",
+      "license": "MIT",
+      "requires_gpu": false,
+      "verify_cmd": "python3 scripts/ra_context.py outline core/skills/ra-ui-craft/SKILL.md"
+    },
     "ui-qa": {
-      "description": "Optional browser E2E testing pack (skip if chrome-devtools MCP is attached).",
+      "description": "Optional browser E2E testing pack (only when chrome-devtools-plugin MCP is not attached).",
       "keywords": ["playwright", "e2e", "browser", "dom", "ui", "screenshot", "qa"],
       "install_type": "uv_venv",
       "package": "playwright==1.51.0",
@@ -38,13 +56,13 @@
       "verify_cmd": "python -c \"import playwright; print('playwright_ok')\""
     },
     "video-ffmpeg": {
-      "description": "Checks local FFmpeg binary for code-driven video, audio, and clip pipelines.",
+      "description": "FFmpeg binary check and programmatic clip/timeline helper.",
       "keywords": ["video", "audio", "ffmpeg", "subtitle", "clip", "media", "render"],
       "install_type": "system_check",
       "package": "ffmpeg",
-      "license": "Apache-2.0",
+      "license": "MIT",
       "requires_gpu": false,
-      "verify_cmd": "ffmpeg -version | head -n 1"
+      "verify_cmd": "ffmpeg -version"
     },
     "sec-audit": {
       "description": "Authorized-only static inspection and secret-scanning helpers.",
@@ -54,6 +72,25 @@
       "license": "MIT",
       "requires_gpu": false,
       "verify_cmd": "python3 -m unittest tests/test_secret_scan.py"
+    },
+    "re-toolkit": {
+      "description": "Authorized-targets-only binary/APK analysis toolkit checker (radare2/rizin, jadx, headless ghidra notes).",
+      "keywords": ["reverse-engineering", "binary", "apk", "rizin", "radare2", "jadx", "ghidra", "authorized"],
+      "install_type": "system_check",
+      "package": "rizin",
+      "license": "Apache-2.0",
+      "requires_gpu": false,
+      "authorized_only": true,
+      "verify_cmd": "rizin -v"
+    },
+    "fcc-proxy": {
+      "description": "Optional free-claude-code (fcc-server + fcc-claude) local Anthropic-to-OpenAI proxy check.",
+      "keywords": ["fcc", "claude", "proxy", "free-claude-code", "8082", "anthropic"],
+      "install_type": "system_check",
+      "package": "fcc-server",
+      "license": "MIT",
+      "requires_gpu": false,
+      "verify_cmd": "fcc-server --help"
     }
   }
 }

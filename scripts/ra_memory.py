@@ -1,154 +1,185 @@
 #!/usr/bin/env python3
-"""Ra.ai Local SQLite FTS5/BM25 Project Memory (stdlib-only).
-
-Commands:
-  add --topic <t> --text <txt> [--source <s>]
-  search <query> [--limit 5]
-  export-md [--out .ra/decisions.md]
-  clear
-"""
+"""Ra.ai v2.0 async SQLite FTS5/BM25 project memory with guaranteed close."""
 
 from __future__ import annotations
 
 import argparse
-import datetime
+import asyncio
 import json
 import sqlite3
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
-DEFAULT_DB = Path(".ra/memory.db")
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ra_common import REPO_ROOT, run_sqlite_async
+
+DEFAULT_DB = REPO_ROOT / ".ra" / "memory.db"
 
 
-def connect_db(db_path: Path = DEFAULT_DB) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path))
+def _init_schema(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS memories (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts TEXT NOT NULL,
-            topic TEXT NOT NULL,
-            text TEXT NOT NULL,
-            source TEXT NOT NULL
+            key TEXT UNIQUE NOT NULL,
+            value TEXT NOT NULL,
+            tags TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
         )
         """
     )
     conn.execute(
         """
         CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
-            topic, text, source, content='memories', content_rowid='id'
+            key, value, tags, content='memories', content_rowid='id'
         )
-        """
-    )
-    conn.execute(
-        """
-        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-            INSERT INTO memories_fts(rowid, topic, text, source)
-            VALUES (new.id, new.topic, new.text, new.source);
-        END;
-        """
-    )
-    conn.execute(
-        """
-        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-            INSERT INTO memories_fts(memories_fts, rowid, topic, text, source)
-            VALUES ('delete', old.id, old.topic, old.text, old.source);
-        END;
         """
     )
     conn.commit()
-    return conn
 
 
-def add_memory(topic: str, text: str, source: str = "session", db_path: Path = DEFAULT_DB) -> int:
-    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    with connect_db(db_path) as conn:
-        cur = conn.execute(
-            "INSERT INTO memories (ts, topic, text, source) VALUES (?, ?, ?, ?)",
-            (ts, topic.strip(), text.strip(), source.strip()),
+async def add_memory_async(
+    key: str,
+    value: str,
+    *,
+    tags: str = "",
+    db_path: Path = DEFAULT_DB,
+) -> dict[str, str]:
+    """Insert or update a memory entry and keep FTS5 index synchronized."""
+    ts = datetime.now(UTC).isoformat()
+
+    def _op(conn: sqlite3.Connection) -> dict[str, str]:
+        _init_schema(conn)
+        existing = conn.execute(
+            "SELECT id, key, value, tags FROM memories WHERE key = ?",
+            (key,),
+        ).fetchone()
+        if existing is not None:
+            conn.execute(
+                "INSERT INTO memories_fts(memories_fts, rowid, key, value, tags) "
+                "VALUES('delete', ?, ?, ?, ?)",
+                (existing["id"], existing["key"], existing["value"], existing["tags"]),
+            )
+            conn.execute(
+                "UPDATE memories SET value = ?, tags = ?, updated_at = ? WHERE id = ?",
+                (value, tags, ts, existing["id"]),
+            )
+            rowid = int(existing["id"])
+        else:
+            cur = conn.execute(
+                "INSERT INTO memories(key, value, tags, updated_at) VALUES(?, ?, ?, ?)",
+                (key, value, tags, ts),
+            )
+            rowid = int(cur.lastrowid or 0)
+        conn.execute(
+            "INSERT INTO memories_fts(rowid, key, value, tags) VALUES(?, ?, ?, ?)",
+            (rowid, key, value, tags),
         )
-        return int(cur.lastrowid)
+        conn.commit()
+        return {"key": key, "value": value, "tags": tags, "updated_at": ts}
+
+    return await run_sqlite_async(db_path, _op)
 
 
-def search_memory(query: str, limit: int = 5, db_path: Path = DEFAULT_DB) -> list[dict[str, object]]:
-    with connect_db(db_path) as conn:
+async def search_memory_async(
+    query: str,
+    *,
+    limit: int = 10,
+    db_path: Path = DEFAULT_DB,
+) -> list[dict[str, Any]]:
+    """Search memories using SQLite FTS5 BM25 ranking."""
+
+    def _op(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+        _init_schema(conn)
+        clean_q = query.strip()
+        if not clean_q:
+            rows = conn.execute(
+                "SELECT key, value, tags, updated_at FROM memories "
+                "ORDER BY updated_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
         rows = conn.execute(
             """
-            SELECT m.id, m.ts, m.topic, m.text, m.source, bm25(memories_fts) AS score
+            SELECT m.key, m.value, m.tags, m.updated_at, bm25(memories_fts) AS score
             FROM memories_fts
             JOIN memories m ON m.id = memories_fts.rowid
             WHERE memories_fts MATCH ?
             ORDER BY score
             LIMIT ?
             """,
-            (query, limit),
+            (clean_q, limit),
         ).fetchall()
-    return [
-        {"id": r[0], "ts": r[1], "topic": r[2], "text": r[3], "source": r[4], "bm25": round(float(r[5]), 4)}
-        for r in rows
-    ]
+        return [dict(r) for r in rows]
+
+    return await run_sqlite_async(db_path, _op)
 
 
-def export_markdown(out_path: Path, db_path: Path = DEFAULT_DB) -> Path:
-    with connect_db(db_path) as conn:
-        rows = conn.execute("SELECT id, ts, topic, text, source FROM memories ORDER BY id ASC").fetchall()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    lines = ["# Ra.ai Project Decisions & Memory", ""]
-    if not rows:
-        lines.append("_No memory entries recorded yet._")
-    else:
-        for r in rows:
-            lines.append(f"- **[{r[0]}] {r[2]}** (`{r[1]}`, source: `{r[4]}`): {r[3]}")
-    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return out_path
+async def delete_memory_async(key: str, *, db_path: Path = DEFAULT_DB) -> bool:
+    """Delete a memory entry by key and remove it from FTS5."""
 
-
-def clear_memory(db_path: Path = DEFAULT_DB) -> None:
-    with connect_db(db_path) as conn:
-        conn.execute("DELETE FROM memories")
+    def _op(conn: sqlite3.Connection) -> bool:
+        _init_schema(conn)
+        existing = conn.execute(
+            "SELECT id, key, value, tags FROM memories WHERE key = ?",
+            (key,),
+        ).fetchone()
+        if existing is None:
+            return False
+        conn.execute(
+            "INSERT INTO memories_fts(memories_fts, rowid, key, value, tags) "
+            "VALUES('delete', ?, ?, ?, ?)",
+            (existing["id"], existing["key"], existing["value"], existing["tags"]),
+        )
+        conn.execute("DELETE FROM memories WHERE id = ?", (existing["id"],))
         conn.commit()
+        return True
+
+    return await run_sqlite_async(db_path, _op)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Ra.ai SQLite FTS5 project memory")
+    parser.add_argument("--db", default=str(DEFAULT_DB), help="Path to SQLite DB")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_add = sub.add_parser("add", help="Add or update a memory entry")
+    p_add.add_argument("key")
+    p_add.add_argument("value")
+    p_add.add_argument("--tags", default="")
+
+    p_search = sub.add_parser("search", help="Search memory entries via FTS5")
+    p_search.add_argument("query", nargs="?", default="")
+    p_search.add_argument("--limit", type=int, default=10)
+
+    p_del = sub.add_parser("delete", help="Delete a memory entry by key")
+    p_del.add_argument("key")
+    return parser
+
+
+async def _async_main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    db_path = Path(args.db)
+    if args.command == "add":
+        res = await add_memory_async(args.key, args.value, tags=args.tags, db_path=db_path)
+        print(json.dumps(res, indent=2))
+    elif args.command == "search":
+        rows = await search_memory_async(args.query, limit=args.limit, db_path=db_path)
+        print(json.dumps(rows, indent=2))
+    elif args.command == "delete":
+        deleted = await delete_memory_async(args.key, db_path=db_path)
+        print(json.dumps({"key": args.key, "deleted": deleted}))
+        return 0 if deleted else 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Ra.ai local SQLite FTS5/BM25 project memory.")
-    parser.add_argument("--db", default=str(DEFAULT_DB), help="Path to SQLite memory DB.")
-    sub = parser.add_subparsers(dest="cmd", required=True)
-
-    p_add = sub.add_parser("add", help="Add a memory entry.")
-    p_add.add_argument("--topic", required=True)
-    p_add.add_argument("--text", required=True)
-    p_add.add_argument("--source", default="session")
-
-    p_srch = sub.add_parser("search", help="BM25 full-text search over memories.")
-    p_srch.add_argument("query")
-    p_srch.add_argument("--limit", type=int, default=5)
-
-    p_exp = sub.add_parser("export-md", help="Export memory entries to Markdown.")
-    p_exp.add_argument("--out", default=".ra/decisions.md")
-
-    sub.add_parser("clear", help="Clear all memory entries.")
-
-    args = parser.parse_args(argv)
-    db_path = Path(args.db)
-
-    if args.cmd == "add":
-        row_id = add_memory(args.topic, args.text, args.source, db_path)
-        print(json.dumps({"id": row_id, "status": "added"}))
-    elif args.cmd == "search":
-        try:
-            hits = search_memory(args.query, args.limit, db_path)
-        except sqlite3.OperationalError as exc:
-            print(f"Error: invalid FTS5 query ({exc})", file=sys.stderr)
-            return 1
-        print(json.dumps(hits, indent=2))
-    elif args.cmd == "export-md":
-        out = export_markdown(Path(args.out), db_path)
-        print(f"Exported to {out}")
-    elif args.cmd == "clear":
-        clear_memory(db_path)
-        print("Memory cleared.")
-    return 0
+    """CLI entry point."""
+    return asyncio.run(_async_main(argv))
 
 
 if __name__ == "__main__":

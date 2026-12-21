@@ -1,17 +1,11 @@
 #!/usr/bin/env python3
-"""Ra.ai Deterministic Zero-Token Context Compressor (stdlib-only).
-
-Commands:
-  outline <path>                          Extract AST/heading/symbol outline with line numbers
-  slice <path> --start N --end M          Emit exact numbered line range
-  compress-log <path> [--max-lines 80]    Deduplicate repeated log lines, keep errors/tail
-  compress-json <path> [--sample 3]       Emit compact schema + sample items
-"""
+"""Ra.ai v2.0 async deterministic context compressor (outline, slice, log, json)."""
 
 from __future__ import annotations
 
 import argparse
 import ast
+import asyncio
 import json
 import re
 import sys
@@ -19,155 +13,169 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-def cmd_outline(path: Path) -> str:
-    text = path.read_text(encoding="utf-8", errors="replace")
-    suffix = path.suffix.lower()
-    out: list[str] = [f"# Outline: {path}"]
+from ra_common import read_text_async
 
-    if suffix == ".py":
+TIMESTAMP_PAT = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b")
+HEX_PAT = re.compile(r"\b0x[0-9a-fA-F]+\b")
+
+
+def extract_python_outline(source: str) -> list[str]:
+    """Extract classes, functions, and async functions with line numbers via AST."""
+    tree = ast.parse(source)
+    entries: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            entries.append(f"L{node.lineno}: class {node.name}")
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    prefix = "async def" if isinstance(item, ast.AsyncFunctionDef) else "def"
+                    entries.append(f"  L{item.lineno}: {prefix} {item.name}()")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            entries.append(f"L{node.lineno}: {prefix} {node.name}()")
+    return entries
+
+
+def extract_heading_outline(source: str) -> list[str]:
+    """Extract markdown headings or top-level code declarations."""
+    entries: list[str] = []
+    for idx, line in enumerate(source.splitlines(), start=1):
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            entries.append(f"L{idx}: {stripped}")
+        elif stripped.startswith(("export function ", "function ", "class ", "struct ")):
+            entries.append(f"L{idx}: {stripped[:80]}")
+    return entries
+
+
+def outline_text(path: Path, source: str) -> str:
+    """Return compact structural outline for a file."""
+    if path.suffix == ".py":
         try:
-            tree = ast.parse(text, filename=str(path))
-        except SyntaxError as exc:
-            return f"# Outline: {path}\n[SyntaxError line {exc.lineno}: {exc.msg}]"
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                out.append(f"L{node.lineno}: def {node.name}(...)")
-            elif isinstance(node, ast.ClassDef):
-                out.append(f"L{node.lineno}: class {node.name}")
-                for item in node.body:
-                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        out.append(f"  L{item.lineno}: def {item.name}(...)")
-    elif suffix in (".md", ".markdown"):
-        for idx, line in enumerate(text.splitlines(), start=1):
-            if re.match(r"^#{1,6}\s+", line):
-                out.append(f"L{idx}: {line.strip()}")
+            entries = extract_python_outline(source)
+        except SyntaxError:
+            entries = extract_heading_outline(source)
     else:
-        pattern = re.compile(
-            r"^\s*(export\s+)?(async\s+)?(function|class|interface|type|const\s+\w+\s*=\s*\(|def\s+|fn\s+)\s*([A-Za-z0-9_]+)"
-        )
-        for idx, line in enumerate(text.splitlines(), start=1):
-            if pattern.match(line):
-                out.append(f"L{idx}: {line.strip()[:120]}")
-
-    if len(out) == 1:
-        total = len(text.splitlines())
-        out.append(f"(no structural symbols matched; total lines={total})")
-    return "\n".join(out)
+        entries = extract_heading_outline(source)
+    if not entries:
+        line_count = len(source.splitlines())
+        return f"{path.name}: {line_count} lines (no top-level symbols/headings)"
+    return "\n".join(entries)
 
 
-def cmd_slice(path: Path, start: int, end: int) -> str:
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    start_idx = max(1, start)
-    end_idx = min(len(lines), end if end > 0 else len(lines))
-    out = [f"{i:5d}: {lines[i - 1]}" for i in range(start_idx, end_idx + 1)]
-    return "\n".join(out)
+def slice_text(source: str, start: int, end: int) -> str:
+    """Return numbered lines in the inclusive range [start, end]."""
+    lines = source.splitlines()
+    if not lines:
+        return ""
+    lo = max(1, start)
+    hi = min(len(lines), end if end > 0 else len(lines))
+    if lo > hi:
+        return ""
+    return "\n".join(f"{idx}: {lines[idx - 1]}" for idx in range(lo, hi + 1))
 
 
-def cmd_compress_log(path: Path, max_lines: int = 80) -> str:
-    raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    if not raw_lines:
-        return "(empty log)"
+def compress_log_text(source: str, *, max_entries: int = 50) -> str:
+    """Deduplicate noisy log lines by normalizing timestamps and hex addresses."""
+    counts: Counter[str] = Counter()
+    samples: dict[str, str] = {}
+    for raw in source.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        key = TIMESTAMP_PAT.sub("<TS>", line)
+        key = HEX_PAT.sub("<HEX>", key)
+        counts[key] += 1
+        samples.setdefault(key, line)
 
-    err_pat = re.compile(r"(error|exception|traceback|fatal|fail|critical|warn)", re.I)
-    counts = Counter(raw_lines)
-    seen: set[str] = set()
-    kept_errors: list[str] = []
-    for line in raw_lines:
-        if err_pat.search(line) and line not in seen:
-            seen.add(line)
-            c = counts[line]
-            kept_errors.append(f"[x{c}] {line}" if c > 1 else line)
-
-    tail_count = max(10, max_lines // 2)
-    tail = raw_lines[-tail_count:]
-    out = [
-        f"# Log Summary: {path} (total_lines={len(raw_lines)}, unique={len(counts)})",
-        "## Error / Warning Highlights (deduplicated)",
-    ]
-    out.extend(kept_errors[: max(10, max_lines - tail_count)])
-    out.append(f"## Tail (last {len(tail)} lines)")
-    out.extend(tail)
-    return "\n".join(out[: max_lines + 4])
+    ranked = counts.most_common(max_entries)
+    out = [f"{cnt}x | {samples[key]}" for key, cnt in ranked]
+    total = sum(counts.values())
+    header = f"# Deduplicated {total} lines -> {len(counts)} unique (showing top {len(out)})"
+    return "\n".join([header, *out])
 
 
-def describe_schema(obj: Any, depth: int = 0) -> Any:
+def _summarize_value(val: Any, depth: int = 0) -> Any:
     if depth >= 3:
-        return type(obj).__name__
-    if isinstance(obj, dict):
-        return {str(k): describe_schema(v, depth + 1) for k, v in list(obj.items())[:25]}
-    if isinstance(obj, list):
-        if not obj:
+        return type(val).__name__
+    if isinstance(val, dict):
+        return {str(k): _summarize_value(v, depth + 1) for k, v in list(val.items())[:25]}
+    if isinstance(val, list):
+        if not val:
             return []
-        return [describe_schema(obj[0], depth + 1), f"...len={len(obj)}"]
-    return type(obj).__name__
+        return {"_type": "list", "len": len(val), "sample": _summarize_value(val[0], depth + 1)}
+    return type(val).__name__
 
 
-def cmd_compress_json(path: Path, sample: int = 2) -> str:
-    raw = path.read_text(encoding="utf-8", errors="replace").strip()
-    if not raw:
+def compress_json_text(source: str) -> str:
+    """Compress JSON or JSONL into a compact structural schema summary."""
+    stripped = source.strip()
+    if not stripped:
         return "{}"
-    if path.suffix.lower() == ".jsonl":
-        items = [json.loads(ln) for ln in raw.splitlines() if ln.strip()]
-        summary = {
-            "format": "jsonl",
-            "row_count": len(items),
-            "schema": describe_schema(items[0]) if items else None,
-            "sample": items[:sample],
-        }
-    else:
-        data = json.loads(raw)
-        if isinstance(data, list):
-            summary = {
-                "format": "json_array",
-                "row_count": len(data),
-                "schema": describe_schema(data[0]) if data else None,
-                "sample": data[:sample],
-            }
-        else:
-            summary = {
-                "format": "json_object",
-                "top_keys": list(data.keys())[:40] if isinstance(data, dict) else [],
-                "schema": describe_schema(data),
-            }
-    return json.dumps(summary, indent=2)
+    try:
+        parsed = json.loads(stripped)
+        return json.dumps(_summarize_value(parsed), indent=2)
+    except json.JSONDecodeError:
+        records: list[Any] = []
+        for line in stripped.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+        if not records:
+            return json.dumps({"error": "invalid JSON/JSONL"}, indent=2)
+        summary = {"_type": "jsonl", "rows": len(records), "sample": _summarize_value(records[0])}
+        return json.dumps(summary, indent=2)
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Ra.ai deterministic context compressor")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_out = sub.add_parser("outline", help="Print AST or heading outline")
+    p_out.add_argument("path")
+
+    p_slice = sub.add_parser("slice", help="Print numbered line slice")
+    p_slice.add_argument("path")
+    p_slice.add_argument("start", type=int)
+    p_slice.add_argument("end", type=int)
+
+    p_log = sub.add_parser("compress-log", help="Deduplicate noisy log output")
+    p_log.add_argument("path")
+    p_log.add_argument("--max", type=int, default=50, dest="max_entries")
+
+    p_json = sub.add_parser("compress-json", help="Summarize JSON/JSONL schema")
+    p_json.add_argument("path")
+    return parser
+
+
+async def _async_main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    path = Path(args.path)
+    if not path.is_file():
+        print(f"ERROR: file not found: {path}", file=sys.stderr)
+        return 1
+    content = await read_text_async(path)
+    if args.command == "outline":
+        print(outline_text(path, content))
+    elif args.command == "slice":
+        print(slice_text(content, args.start, args.end))
+    elif args.command == "compress-log":
+        print(compress_log_text(content, max_entries=args.max_entries))
+    elif args.command == "compress-json":
+        print(compress_json_text(content))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Ra.ai deterministic context compressor.")
-    sub = parser.add_subparsers(dest="cmd", required=True)
-
-    p_out = sub.add_parser("outline", help="Extract AST/heading outline with line numbers.")
-    p_out.add_argument("path")
-
-    p_sl = sub.add_parser("slice", help="Emit numbered line range.")
-    p_sl.add_argument("path")
-    p_sl.add_argument("--start", type=int, default=1)
-    p_sl.add_argument("--end", type=int, default=0)
-
-    p_log = sub.add_parser("compress-log", help="Deduplicate log lines and preserve errors/tail.")
-    p_log.add_argument("path")
-    p_log.add_argument("--max-lines", type=int, default=80)
-
-    p_json = sub.add_parser("compress-json", help="Emit compact JSON/JSONL schema and sample.")
-    p_json.add_argument("path")
-    p_json.add_argument("--sample", type=int, default=2)
-
-    args = parser.parse_args(argv)
-    path = Path(args.path)
-    if not path.is_file():
-        print(f"Error: file not found: {path}", file=sys.stderr)
-        return 1
-
-    if args.cmd == "outline":
-        print(cmd_outline(path))
-    elif args.cmd == "slice":
-        print(cmd_slice(path, args.start, args.end))
-    elif args.cmd == "compress-log":
-        print(cmd_compress_log(path, args.max_lines))
-    elif args.cmd == "compress-json":
-        print(cmd_compress_json(path, args.sample))
-    return 0
+    """CLI entry point."""
+    return asyncio.run(_async_main(argv))
 
 
 if __name__ == "__main__":

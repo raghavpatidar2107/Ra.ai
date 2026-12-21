@@ -1,373 +1,570 @@
 #!/usr/bin/env python3
-"""Ra.ai Multi-Provider Free-Tier Auto-Failover LLM Router (stdlib-only).
-
-Features:
-- Zero third-party dependencies (Python 3.10+ stdlib only).
-- Fixes empty-content bugs on reasoning models by falling back to `reasoning_content`.
-- NEVER exits 0 on empty output: fails over to the next configured provider,
-  or exits non-zero (1) with a clear stderr message if all providers fail.
-- Supports bounded `--chunk-lines` processing for large files.
-- Never prints or logs API keys or tokens.
-"""
+"""Ra.ai v2.0 async multi-provider free-tier router with failover and probing."""
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
-import os
-import socket
 import sys
-import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
-from typing import Any, Callable
+from pathlib import Path
+from typing import Any
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import ra_common
+from ra_common import (
+    REPO_ROOT,
+    HttpResponse,
+    RaConfigError,
+    RaProviderError,
+    RaTimeoutError,
+    RetryPolicy,
+    detect_host_ram_gib,
+    get_logger,
+    http_request_async,
+    load_env_with_defaults,
+    read_json_async,
+    read_text_async,
+    retry_async,
+)
+
+LOGGER = get_logger("ra.router")
+RETRYABLE_STATUSES: frozenset[int] = frozenset({408, 429, 500, 502, 503, 504})
+DEFAULT_MAX_PROVIDERS = 5
+DEFAULT_MAX_TOKENS = 4096
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ProviderSpec:
+    """Metadata and defaults for an OpenAI-compatible LLM provider."""
+
     name: str
-    url: str
-    default_model: str
     env_key: str
-    extra_env_key: str | None = None
-    free_only_hint: str = ""
+    endpoint: str
+    default_model: str
+    fallback_models: tuple[str, ...]
+    signup_url: str
+    requires_free_suffix: bool = False
+    extra_env_key: str = ""
     local_only: bool = False
+    notes: str = ""
 
 
-def get_provider_specs() -> list[ProviderSpec]:
-    cf_account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    cf_url = (
-        f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/v1/chat/completions"
-        if cf_account
-        else "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/v1/chat/completions"
-    )
-    ollama_host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
-    return [
-        ProviderSpec(
-            name="nvidia",
-            url="https://integrate.api.nvidia.com/v1/chat/completions",
-            default_model="qwen/qwen4-35b-a3b",
-            env_key="NVIDIA_API_KEY",
-            free_only_hint="NVIDIA NIM free developer credits",
-        ),
-        ProviderSpec(
-            name="google",
-            url="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            default_model="gemini-2.5-flash",
-            env_key="GEMINI_API_KEY",
-            free_only_hint="Google AI Studio free tier",
-        ),
-        ProviderSpec(
-            name="groq",
-            url="https://api.groq.com/openai/v1/chat/completions",
-            default_model="llama-3.3-70b-versatile",
-            env_key="GROQ_API_KEY",
-            free_only_hint="Groq free tier",
-        ),
-        ProviderSpec(
-            name="openrouter",
-            url="https://openrouter.ai/api/v1/chat/completions",
-            default_model="qwen/qwen3-coder:free",
-            env_key="OPENROUTER_API_KEY",
-            free_only_hint="OpenRouter :free models only",
-        ),
-        ProviderSpec(
-            name="cloudflare",
-            url=cf_url,
-            default_model="@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-            env_key="CLOUDFLARE_API_TOKEN",
-            extra_env_key="CLOUDFLARE_ACCOUNT_ID",
-            free_only_hint="Cloudflare Workers AI daily free neurons",
-        ),
-        ProviderSpec(
-            name="zai",
-            url="https://api.z.ai/api/paas/v4/chat/completions",
-            default_model="glm-4.5-flash",
-            env_key="ZAI_API_KEY",
-            free_only_hint="Z.ai free flash tier",
-        ),
-        ProviderSpec(
-            name="vaaya",
-            url="https://api.vaaya.ai/v1/chat/completions",
-            default_model="default",
-            env_key="VAAYA_API_KEY",
-            free_only_hint="Vaaya free tier",
-        ),
-        ProviderSpec(
-            name="ollama",
-            url=f"{ollama_host}/v1/chat/completions",
-            default_model="llama3.2:3b",
-            env_key="OLLAMA_HOST",
-            free_only_hint="Local Ollama (CPU/GPU dependent)",
-            local_only=True,
-        ),
-    ]
+def select_ollama_model_for_ram(ram_gib: float) -> str:
+    """Auto-select a sensible local Ollama model based on host RAM."""
+    if ram_gib <= 8.0:
+        return "qwen3:8b"
+    if ram_gib <= 16.0:
+        return "gpt-oss:20b"
+    return "qwen3-coder:30b"
 
 
-def is_ollama_reachable(url: str, timeout: float = 0.8) -> bool:
-    try:
-        req = urllib.request.Request(url.replace("/v1/chat/completions", "/api/tags"), method="GET")
-        with urllib.request.urlopen(req, timeout=timeout):
-            return True
-    except Exception:  # noqa: BLE001
-        return False
+PROVIDERS: dict[str, ProviderSpec] = {
+    "nvidia": ProviderSpec(
+        name="nvidia",
+        env_key="NVIDIA_API_KEY",
+        endpoint="https://integrate.api.nvidia.com/v1/chat/completions",
+        default_model="qwen/qwen4-35b-a3b",
+        fallback_models=("qwen/qwen3.5-coder-32b-instruct",),
+        signup_url="https://build.nvidia.com/settings/api-keys",
+        notes="No-card free tier; skip degraded nemotron-3-ultra-550b-a55b.",
+    ),
+    "google": ProviderSpec(
+        name="google",
+        env_key="GEMINI_API_KEY",
+        endpoint="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        default_model="gemini-helium",
+        fallback_models=("gemini-3.5-flash-lite", "gemini-3.8-flash"),
+        signup_url="https://aistudio.google.com/apikey",
+        notes="No-card free tier via Google AI Studio OpenAI-compatible endpoint.",
+    ),
+    "groq": ProviderSpec(
+        name="groq",
+        env_key="GROQ_API_KEY",
+        endpoint="https://api.groq.com/openai/v1/chat/completions",
+        default_model="openai/gpt-oss-120b",
+        fallback_models=("qwen/qwen3.8-27b", "openai/gpt-oss-20b"),
+        signup_url="https://console.groq.com/keys",
+        notes="No-card free tier; replaces retired llama-3.3-70b-versatile.",
+    ),
+    "openrouter": ProviderSpec(
+        name="openrouter",
+        env_key="OPENROUTER_API_KEY",
+        endpoint="https://openrouter.ai/api/v1/chat/completions",
+        default_model="meta-llama/llama-3.3-70b-instruct:free",
+        fallback_models=("qwen/qwen3-coder:free", "google/gemini-2.0-flash-exp:free"),
+        signup_url="https://openrouter.ai/keys",
+        requires_free_suffix=True,
+        notes=":free suffix strictly enforced to prevent paid charges.",
+    ),
+    "cloudflare": ProviderSpec(
+        name="cloudflare",
+        env_key="CLOUDFLARE_API_TOKEN",
+        endpoint="https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions",
+        default_model="@cf/meta/llama-3.1-8b-instruct",
+        fallback_models=("@cf/qwen/qwen2.5-coder-32b-instruct",),
+        signup_url="https://dash.cloudflare.com/",
+        extra_env_key="CLOUDFLARE_ACCOUNT_ID",
+        notes="Workers AI OpenAI-compatible free daily neurons tier.",
+    ),
+    "zai": ProviderSpec(
+        name="zai",
+        env_key="ZAI_API_KEY",
+        endpoint="https://api.z.ai/api/paas/v4/chat/completions",
+        default_model="glm-4.5-flash",
+        fallback_models=(),
+        signup_url="https://open.bigmodel.cn/",
+        notes="Z.ai OpenAI-compatible free flash tier.",
+    ),
+    "vaaya": ProviderSpec(
+        name="vaaya",
+        env_key="VAAYA_API_KEY",
+        endpoint="https://api.vaaya.ai/v1/chat/completions",
+        default_model="vaaya-default",
+        fallback_models=(),
+        signup_url="https://vaaya.ai/",
+        notes="Vaaya OpenAI-compatible endpoint.",
+    ),
+    "ollama": ProviderSpec(
+        name="ollama",
+        env_key="OLLAMA_HOST",
+        endpoint="http://127.0.0.1:11434/v1/chat/completions",
+        default_model="qwen3:8b",
+        fallback_models=("lfm3:1.7b", "gpt-oss:20b", "qwen3-coder:30b"),
+        signup_url="https://ollama.com/download",
+        local_only=True,
+        notes="Optional local offline engine; auto-skipped when unreachable.",
+    ),
+}
+
+DEFAULT_ORDER: tuple[str, ...] = (
+    "nvidia",
+    "google",
+    "groq",
+    "openrouter",
+    "cloudflare",
+    "zai",
+    "vaaya",
+    "ollama",
+)
 
 
-def is_provider_configured(spec: ProviderSpec, force_ollama: bool = False) -> bool:
+def _endpoint_for(spec: ProviderSpec, env: dict[str, str]) -> str:
+    if spec.name == "cloudflare":
+        account_id = env.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+        if not account_id:
+            raise RaConfigError("CLOUDFLARE_ACCOUNT_ID is required for cloudflare provider")
+        return spec.endpoint.format(account_id=account_id)
+    if spec.name == "ollama":
+        host = env.get("OLLAMA_HOST", "").strip() or "http://127.0.0.1:11434"
+        return host.rstrip("/") + "/v1/chat/completions"
+    return spec.endpoint
+
+
+def _model_for(spec: ProviderSpec, env: dict[str, str], override: str | None) -> str:
+    if override:
+        model = override.strip()
+    else:
+        env_model = env.get(f"RA_MODEL_{spec.name.upper()}", "").strip()
+        if env_model:
+            model = env_model
+        elif spec.name == "ollama":
+            model = select_ollama_model_for_ram(detect_host_ram_gib())
+        else:
+            model = spec.default_model
+    if spec.requires_free_suffix and not model.endswith(":free"):
+        raise RaConfigError(
+            f"OpenRouter model '{model}' rejected: ':free' suffix is strictly required"
+        )
+    return model
+
+
+def _is_provider_configured(spec: ProviderSpec, env: dict[str, str]) -> bool:
     if spec.local_only:
-        host = os.environ.get("OLLAMA_HOST", "").strip()
-        if not host and not force_ollama:
-            return False
-        return is_ollama_reachable(spec.url)
-    if not os.environ.get(spec.env_key, "").strip():
+        return bool(env.get(spec.env_key, "").strip())
+    if not env.get(spec.env_key, "").strip():
         return False
-    if spec.extra_env_key and not os.environ.get(spec.extra_env_key, "").strip():
+    if spec.extra_env_key and not env.get(spec.extra_env_key, "").strip():
         return False
     return True
 
 
-def enforce_free_openrouter(spec: ProviderSpec, model: str) -> str:
-    if spec.name == "openrouter" and not model.endswith(":free"):
-        return f"{model}:free"
-    return model
+def _load_provider_config(
+    env: dict[str, str],
+    config_data: dict[str, Any] | None = None,
+) -> tuple[list[str], int]:
+    cfg = config_data or {}
+    order_raw = env.get("RA_PROVIDER_ORDER", "").strip()
+    if order_raw:
+        order = [p.strip().lower() for p in order_raw.split(",") if p.strip()]
+    elif isinstance(cfg.get("provider_order"), list):
+        order = [str(p).strip().lower() for p in cfg["provider_order"] if str(p).strip()]
+    else:
+        order = list(DEFAULT_ORDER)
+
+    max_raw = env.get("RA_MAX_PROVIDERS", "").strip()
+    if max_raw.isdigit() and int(max_raw) > 0:
+        max_providers = int(max_raw)
+    elif isinstance(cfg.get("max_providers"), int) and cfg["max_providers"] > 0:
+        max_providers = int(cfg["max_providers"])
+    else:
+        max_providers = DEFAULT_MAX_PROVIDERS
+
+    dedup: list[str] = []
+    for name in order:
+        if name in PROVIDERS and name not in dedup:
+            dedup.append(name)
+    return dedup, max_providers
 
 
-def extract_text_from_response(body: dict[str, Any]) -> tuple[str, bool, str]:
-    """Return (text, truncated, field_used). Never silently lose reasoning_content."""
-    choices = body.get("choices") or []
-    if not choices:
-        return "", False, "none"
-    choice = choices[0] or {}
-    finish_reason = str(choice.get("finish_reason") or "")
-    truncated = finish_reason == "length"
-    message = choice.get("message") or {}
+def resolve_candidate_providers(
+    env: dict[str, str],
+    *,
+    requested: str | None = None,
+    config_data: dict[str, Any] | None = None,
+) -> list[str]:
+    """Return ordered list of providers to try, enforcing RA_MAX_PROVIDERS."""
+    if requested:
+        req = requested.strip().lower()
+        if req not in PROVIDERS:
+            raise RaConfigError(f"Unknown provider '{req}'")
+        return [req]
+    order, max_providers = _load_provider_config(env, config_data)
+    configured = [
+        name
+        for name in order
+        if _is_provider_configured(PROVIDERS[name], env) and not PROVIDERS[name].local_only
+    ]
+    return configured[:max_providers]
 
+
+def extract_completion_text(payload: dict[str, Any]) -> tuple[str, bool]:
+    """Extract assistant content (fallback reasoning_content) and truncation flag."""
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return "", False
+    first = choices[0]
+    if not isinstance(first, dict):
+        return "", False
+    truncated = first.get("finish_reason") == "length"
+    message = first.get("message")
+    if not isinstance(message, dict):
+        return "", truncated
     content = message.get("content")
     if isinstance(content, str) and content.strip():
-        return content.strip(), truncated, "content"
-
+        return content.strip(), truncated
     reasoning = message.get("reasoning_content")
     if isinstance(reasoning, str) and reasoning.strip():
-        return reasoning.strip(), truncated, "reasoning_content"
+        return reasoning.strip(), truncated
+    return "", truncated
 
-    return "", truncated, "empty"
 
-
-def should_failover_http(code: int, body_text: str) -> bool:
-    if code in (408, 429) or code >= 500:
+def _is_retryable_exc(exc: BaseException) -> bool:
+    if isinstance(exc, RaTimeoutError):
         return True
-    if code == 400 and "DEGRADED" in body_text.upper():
-        return True
+    if isinstance(exc, RaProviderError):
+        return exc.retryable
     return False
 
 
-def default_http_post(url: str, headers: dict[str, str], payload: dict[str, Any], timeout: int) -> tuple[int, str]:
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return int(resp.status), resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as exc:
-        return int(exc.code), exc.read().decode("utf-8", errors="replace")
-
-
-def chunk_text(text: str, max_lines: int) -> list[str]:
-    if max_lines <= 0:
-        return [text]
-    lines = text.splitlines(keepends=True)
-    if len(lines) <= max_lines:
-        return [text]
-    return ["".join(lines[i : i + max_lines]) for i in range(0, len(lines), max_lines)]
-
-
-def call_with_failover(
-    messages: list[dict[str, str]],
+async def call_provider_async(
+    spec: ProviderSpec,
     *,
-    preferred_provider: str | None = None,
+    prompt: str,
+    env: dict[str, str],
+    system: str = "",
     model_override: str | None = None,
-    max_tokens: int = 4096,
-    timeout: int = 90,
-    force_ollama: bool = False,
-    http_post: Callable[[str, dict[str, str], dict[str, Any], int], tuple[int, str]] = default_http_post,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
+    timeout: float = 45.0,
+    policy: RetryPolicy | None = None,
 ) -> dict[str, Any]:
-    specs = get_provider_specs()
-    if preferred_provider:
-        matching = [s for s in specs if s.name == preferred_provider]
-        if not matching:
-            raise RuntimeError(f"Unknown provider: {preferred_provider}")
-        ordered = matching + [s for s in specs if s.name != preferred_provider]
-    else:
-        ordered = specs
+    """Send one chat completion request to a provider with retry on transient errors."""
+    model = _model_for(spec, env, model_override)
+    endpoint = _endpoint_for(spec, env)
+    api_key = env.get(spec.env_key, "").strip()
+    if not spec.local_only and not api_key:
+        raise RaConfigError(f"Missing API key env var {spec.env_key} for {spec.name}")
 
-    candidates = [s for s in ordered if is_provider_configured(s, force_ollama=force_ollama)]
-    if not candidates:
-        raise RuntimeError(
-            "No free LLM providers configured. Set NVIDIA_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, "
-            "OPENROUTER_API_KEY, CLOUDFLARE_API_TOKEN+CLOUDFLARE_ACCOUNT_ID, ZAI_API_KEY, or VAAYA_API_KEY."
+    messages: list[dict[str, str]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
+
+    headers: dict[str, str] = {"Content-Type": "application/json"}
+    if not spec.local_only:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    body = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+    }
+
+    async def _attempt() -> HttpResponse:
+        resp = await http_request_async(
+            endpoint,
+            method="POST",
+            headers=headers,
+            json_body=body,
+            timeout=timeout,
         )
+        if resp.status in RETRYABLE_STATUSES:
+            raise RaProviderError(
+                f"{spec.name} HTTP {resp.status}",
+                status_code=resp.status,
+                retryable=True,
+            )
+        if "DEGRADED" in resp.body.upper() and resp.status >= 400:
+            raise RaProviderError(
+                f"{spec.name} DEGRADED ({resp.status})",
+                status_code=resp.status,
+                retryable=True,
+            )
+        return resp
+
+    resp = await retry_async(
+        _attempt,
+        policy=policy or RetryPolicy(attempts=2, base_delay=0.2, max_delay=1.0),
+        retry_if=_is_retryable_exc,
+    )
+    if resp.status != 200:
+        raise RaProviderError(
+            f"{spec.name} returned HTTP {resp.status}",
+            status_code=resp.status,
+            retryable=False,
+        )
+    try:
+        payload = json.loads(resp.body)
+    except json.JSONDecodeError as exc:
+        raise RaProviderError(f"{spec.name} returned invalid JSON", retryable=False) from exc
+    if not isinstance(payload, dict):
+        raise RaProviderError(f"{spec.name} returned non-object JSON", retryable=False)
+
+    text, truncated = extract_completion_text(payload)
+    if not text:
+        raise RaProviderError(f"{spec.name} returned empty content", retryable=False)
+
+    return {
+        "provider": spec.name,
+        "model": str(payload.get("model") or model),
+        "text": text,
+        "truncated": truncated,
+    }
+
+
+async def route_prompt_async(
+    prompt: str,
+    *,
+    env: dict[str, str] | None = None,
+    system: str = "",
+    provider: str | None = None,
+    model: str | None = None,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
+    timeout: float = 45.0,
+    config_data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Try configured providers in priority order until one returns non-empty output."""
+    effective_env = env if env is not None else load_env_with_defaults()
+    candidates = resolve_candidate_providers(
+        effective_env,
+        requested=provider,
+        config_data=config_data,
+    )
+    if not candidates:
+        raise RaProviderError("No configured providers available. Run scripts/ra_setup.py.")
 
     errors: list[str] = []
-    for idx, spec in enumerate(candidates):
-        model = model_override or spec.default_model
-        model = enforce_free_openrouter(spec, model)
-
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
-        if not spec.local_only:
-            api_key = os.environ.get(spec.env_key, "").strip()
-            headers["Authorization"] = f"Bearer {api_key}"
-
-        payload = {
-            "model": model,
-            "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": max_tokens,
-        }
-
-        t0 = time.monotonic()
+    for name in candidates:
+        spec = PROVIDERS[name]
         try:
-            code, raw = http_post(spec.url, headers, payload, timeout)
-        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
-            err_msg = f"{spec.name}: network/timeout error ({type(exc).__name__})"
-            errors.append(err_msg)
-            if idx + 1 < len(candidates):
-                print(f"[ra_router] {err_msg}; failing over to {candidates[idx + 1].name}", file=sys.stderr)
-            continue
+            result = await call_provider_async(
+                spec,
+                prompt=prompt,
+                env=effective_env,
+                system=system,
+                model_override=model,
+                max_tokens=max_tokens,
+                timeout=timeout,
+            )
+            return result
+        except (RaProviderError, RaTimeoutError, RaConfigError) as exc:
+            msg = ra_common.redact_secrets(f"{name}: {exc}")
+            errors.append(msg)
+            LOGGER.warning("provider failover: %s", msg)
 
-        elapsed = round(time.monotonic() - t0, 3)
+    raise RaProviderError("All providers failed: " + "; ".join(errors))
 
-        if code >= 400:
-            snippet = raw[:200].replace("\n", " ")
-            err_msg = f"{spec.name}: HTTP {code} ({snippet})"
-            errors.append(err_msg)
-            if should_failover_http(code, raw) and idx + 1 < len(candidates):
-                print(f"[ra_router] {err_msg}; failing over to {candidates[idx + 1].name}", file=sys.stderr)
-                continue
-            if idx + 1 < len(candidates):
-                print(f"[ra_router] {err_msg}; trying next provider {candidates[idx + 1].name}", file=sys.stderr)
-                continue
-            continue
 
+async def probe_provider_async(
+    provider_name: str,
+    *,
+    env: dict[str, str] | None = None,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    """Probe a provider's default and fallback models and return the first healthy one."""
+    name = provider_name.strip().lower()
+    if name not in PROVIDERS:
+        raise RaConfigError(f"Unknown provider '{name}'")
+    spec = PROVIDERS[name]
+    effective_env = env if env is not None else load_env_with_defaults()
+    candidates: list[str] = [spec.default_model, *spec.fallback_models]
+    if spec.name == "ollama":
+        ram_model = select_ollama_model_for_ram(detect_host_ram_gib())
+        candidates = [ram_model, *(m for m in candidates if m != ram_model)]
+
+    errors: list[str] = []
+    loop = asyncio.get_running_loop()
+    for candidate_model in candidates:
+        started = loop.time()
         try:
-            body = json.loads(raw)
-        except json.JSONDecodeError:
-            err_msg = f"{spec.name}: invalid JSON response"
-            errors.append(err_msg)
-            if idx + 1 < len(candidates):
-                print(f"[ra_router] {err_msg}; failing over to {candidates[idx + 1].name}", file=sys.stderr)
-            continue
+            res = await call_provider_async(
+                spec,
+                prompt="Reply with OK",
+                env=effective_env,
+                model_override=candidate_model,
+                max_tokens=16,
+                timeout=timeout,
+                policy=RetryPolicy(attempts=1, base_delay=0.0, max_delay=0.0, jitter=0.0),
+            )
+            latency_ms = int((loop.time() - started) * 1000)
+            return {
+                "provider": name,
+                "ok": True,
+                "model": res["model"],
+                "latency_ms": latency_ms,
+                "sample": res["text"][:40],
+            }
+        except (RaProviderError, RaTimeoutError, RaConfigError) as exc:
+            errors.append(f"{candidate_model}: {ra_common.redact_secrets(str(exc))}")
 
-        text, truncated, field_used = extract_text_from_response(body)
-        if not text:
-            err_msg = f"{spec.name}: empty output (finish_reason={'length' if truncated else 'other'})"
-            errors.append(err_msg)
-            if idx + 1 < len(candidates):
-                print(f"[ra_router] {err_msg}; failing over to {candidates[idx + 1].name}", file=sys.stderr)
-            continue
-
-        return {
-            "provider": spec.name,
-            "model": model,
-            "text": text,
-            "field_used": field_used,
-            "truncated": truncated,
-            "elapsed_s": elapsed,
-            "usage": body.get("usage") or {},
-        }
-
-    raise RuntimeError("All configured providers failed: " + "; ".join(errors))
+    return {"provider": name, "ok": False, "model": "", "latency_ms": -1, "errors": errors}
 
 
-def list_providers(as_json: bool = False) -> int:
-    rows = []
-    for spec in get_provider_specs():
-        rows.append({
-            "name": spec.name,
-            "configured": is_provider_configured(spec),
-            "default_model": spec.default_model,
-            "env_key": spec.env_key + (f"+{spec.extra_env_key}" if spec.extra_env_key else ""),
-            "notes": spec.free_only_hint,
-        })
-    if as_json:
-        print(json.dumps(rows, indent=2))
+def chunk_lines(text: str, lines_per_chunk: int) -> list[str]:
+    """Split text into non-empty chunks of at most lines_per_chunk lines."""
+    if lines_per_chunk <= 0:
+        return [text]
+    lines = text.splitlines()
+    if not lines:
+        return []
+    return [
+        "\n".join(lines[i : i + lines_per_chunk])
+        for i in range(0, len(lines), lines_per_chunk)
+    ]
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Ra.ai v2.0 async free-tier LLM router")
+    parser.add_argument("--prompt", default="", help="Prompt text to send")
+    parser.add_argument("--system", default="", help="Optional system instruction")
+    parser.add_argument("--file", default="", help="Read prompt content from a file")
+    parser.add_argument("--chunk-lines", type=int, default=0, help="Split file/prompt into chunks")
+    parser.add_argument("--provider", default="", help="Force a specific provider")
+    parser.add_argument("--model", default="", help="Override model ID")
+    parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
+    parser.add_argument("--timeout", type=float, default=45.0)
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+    parser.add_argument("--list-providers", action="store_true", help="List known providers")
+    parser.add_argument("--probe", default="", help="Probe a provider for fastest working model")
+    return parser
+
+
+async def _load_config_json() -> dict[str, Any]:
+    cfg_path = REPO_ROOT / ".ra" / "config.json"
+    if not cfg_path.is_file():
+        return {}
+    try:
+        data = await read_json_async(cfg_path)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def _async_main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    env = load_env_with_defaults()
+    cfg = await _load_config_json()
+
+    if args.list_providers:
+        rows = [
+            {
+                "name": p.name,
+                "env_key": p.env_key,
+                "default_model": (
+                    select_ollama_model_for_ram(detect_host_ram_gib())
+                    if p.name == "ollama"
+                    else p.default_model
+                ),
+                "configured": _is_provider_configured(p, env),
+                "local_only": p.local_only,
+                "signup_url": p.signup_url,
+            }
+            for p in PROVIDERS.values()
+        ]
+        if args.as_json:
+            print(json.dumps(rows, indent=2))
+        else:
+            for row in rows:
+                state = "configured" if row["configured"] else "missing"
+                print(f"{row['name']:<12} {state:<11} {row['default_model']}  ({row['env_key']})")
+        return 0
+
+    if args.probe:
+        try:
+            probe_res = await probe_provider_async(args.probe, env=env, timeout=min(args.timeout, 20.0))
+        except RaConfigError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(probe_res, indent=2))
+        return 0 if probe_res["ok"] else 1
+
+    prompt_text = args.prompt
+    if args.file:
+        file_content = await read_text_async(Path(args.file))
+        prompt_text = f"{prompt_text}\n\n{file_content}".strip() if prompt_text else file_content
+
+    if not prompt_text.strip():
+        print("ERROR: --prompt or --file with non-empty content is required", file=sys.stderr)
+        return 1
+
+    chunks = chunk_lines(prompt_text, args.chunk_lines) if args.chunk_lines > 0 else [prompt_text]
+    results: list[dict[str, Any]] = []
+    try:
+        for idx, chunk in enumerate(chunks, start=1):
+            label = f"[Chunk {idx}/{len(chunks)}]\n{chunk}" if len(chunks) > 1 else chunk
+            res = await route_prompt_async(
+                label,
+                env=env,
+                system=args.system,
+                provider=args.provider or None,
+                model=args.model or None,
+                max_tokens=args.max_tokens,
+                timeout=args.timeout,
+                config_data=cfg,
+            )
+            results.append(res)
+    except (RaProviderError, RaTimeoutError, RaConfigError) as exc:
+        print(f"ERROR: {ra_common.redact_secrets(str(exc))}", file=sys.stderr)
+        return 1
+
+    if args.as_json:
+        output: Any = results[0] if len(results) == 1 else {"chunks": results}
+        print(json.dumps(output, indent=2, ensure_ascii=False))
     else:
-        for r in rows:
-            state = "READY" if r["configured"] else "unset"
-            print(f"{r['name']:12s} [{state:5s}] model={r['default_model']:40s} env={r['env_key']}")
+        for res in results:
+            text = str(res["text"])
+            if res.get("truncated"):
+                text += "\n[NOTE: output truncated at max_tokens]"
+            print(text)
     return 0
-
-
-def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Ra.ai multi-provider free-tier auto-failover LLM router.")
-    p.add_argument("--prompt", help="Task prompt for the model.")
-    p.add_argument("--system", help="Optional system instruction.")
-    p.add_argument("--file", dest="file_path", help="Optional file to attach or chunk.")
-    p.add_argument("--chunk-lines", type=int, default=0, help="Split --file into chunks of N lines (0 = single call).")
-    p.add_argument("--provider", help="Preferred provider name.")
-    p.add_argument("--model", help="Optional model override.")
-    p.add_argument("--max-tokens", type=int, default=4096, help="Max tokens per request (default: 4096).")
-    p.add_argument("--timeout", type=int, default=90, help="HTTP timeout per provider in seconds.")
-    p.add_argument("--json", action="store_true", help="Output structured JSON metadata.")
-    p.add_argument("--force-ollama", action="store_true", help="Allow Ollama fallback even if OLLAMA_HOST is unset.")
-    p.add_argument("--list-providers", action="store_true", help="List provider availability (non-secret).")
-    return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.list_providers:
-        return list_providers(as_json=args.json)
-
-    if not args.prompt:
-        print("Error: --prompt is required (or pass --list-providers).", file=sys.stderr)
-        return 2
-
-    chunks = [None]
-    if args.file_path:
-        with open(args.file_path, "r", encoding="utf-8", errors="replace") as f:
-            raw_file = f.read()
-        chunks = chunk_text(raw_file, args.chunk_lines)
-
-    results: list[dict[str, Any]] = []
-    for idx, ch in enumerate(chunks, start=1):
-        user_content = args.prompt
-        if ch is not None:
-            label = f"{args.file_path} (chunk {idx}/{len(chunks)})" if len(chunks) > 1 else args.file_path
-            user_content = f"{args.prompt}\n\n--- FILE: {label} ---\n{ch}\n--- END FILE ---"
-        messages: list[dict[str, str]] = []
-        if args.system:
-            messages.append({"role": "system", "content": args.system})
-        messages.append({"role": "user", "content": user_content})
-
-        try:
-            res = call_with_failover(
-                messages,
-                preferred_provider=args.provider,
-                model_override=args.model,
-                max_tokens=args.max_tokens,
-                timeout=args.timeout,
-                force_ollama=args.force_ollama,
-            )
-            results.append(res)
-        except Exception as exc:  # noqa: BLE001
-            print(f"Error: {exc}", file=sys.stderr)
-            return 1
-
-    if len(results) == 1:
-        res = results[0]
-        if args.json:
-            print(json.dumps(res, indent=2))
-        else:
-            print(res["text"])
-            if res["truncated"]:
-                print("\n[ra_router note: output reached max_tokens (finish_reason=length)]", file=sys.stderr)
-    else:
-        combined = "\n\n".join(f"### Chunk {i}\n{r['text']}" for i, r in enumerate(results, start=1))
-        if args.json:
-            print(json.dumps({"chunks": len(results), "results": results, "text": combined}, indent=2))
-        else:
-            print(combined)
-    return 0
+    """CLI entry point."""
+    return asyncio.run(_async_main(argv))
 
 
 if __name__ == "__main__":
