@@ -4,8 +4,7 @@ description: Classify incoming tasks by domain, ask concise clarifying questions
 ---
 
 # ra-triage
-
-1. Identify the primary domain: `coding`, `research`, `data`, `ui`, `media`, `security`, or `ops`.
-2. If critical requirements are missing, ask up to 5 focused questions before building.
-3. Select **at most 3 skills** from `core/skills/` and only matching modules from `scripts/ra_module.py match "<task>"`.
-4. Write the compact handoff record to `.ra/handoff.json` (`task_id`, `domain`, `active_skills`, `owner`, `budget`, `files_touched`, `status`, `evidence`).
+1. Classify domain (backend, frontend/UI, data, media, security/audit, research).
+2. If ambiguous, ask at most 5 crisp clarifying questions before editing code.
+3. Select only 1–3 relevant skills from `.agents/skills/` and match optional packs via `python3 scripts/ra_module.py match "<task>"`.
+4. Record decisions in `.ra/handoff.json` before invoking `ra-builder` or `ra-offload`.

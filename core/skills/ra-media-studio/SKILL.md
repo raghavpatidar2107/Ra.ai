@@ -4,7 +4,6 @@ description: Build repeatable code-driven graphics, SVG, audio, and FFmpeg video
 ---
 
 # ra-media-studio
-
-- Check hardware first (`ra_doctor.py`); skip heavy local GPU diffusion models on 0-GPU machines.
-- Prefer deterministic SVG, HTML/CSS renders, and FFmpeg command graphs (`video-ffmpeg` pack) for reproducible output.
-- Verify generated media resolution, duration, and codec metadata before delivery.
+1. Check hardware headroom with `python3 scripts/ra_doctor.py` and verify `video-ffmpeg` if rendering video.
+2. Prefer deterministic scripts (SVG, FFmpeg filtergraphs, Python stdlib/PIL when approved) over manual edits.
+3. Keep intermediate renders outside git (`tools/` or temp dirs) and verify output codec/duration before delivery.
