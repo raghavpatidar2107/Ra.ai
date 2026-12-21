@@ -1,0 +1,7 @@
+---
+description: Ra.ai lean multi-agent rules for Cursor
+globs: ["**/*"]
+alwaysApply: true
+---
+
+Follow `AGENTS.md`. Use `scripts/ra_context.py` before reading large files, `scripts/ra_router.py` for heavy free-tier offloading, and `scripts/ra_memory.py` for project decisions. Never print or commit secrets. Run real tests before claiming completion.

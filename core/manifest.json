@@ -1,0 +1,32 @@
+{
+  "name": "Ra.ai",
+  "version": "1.0.0",
+  "owner": "raghavpatidar2107",
+  "license": "MIT",
+  "customization_token_budget": 20000,
+  "max_active_skills_per_task": 3,
+  "handoff_contract": ".ra/handoff.json",
+  "memory_db": ".ra/memory.db",
+  "agents": [
+    "ra-boss",
+    "ra-architect",
+    "ra-builder",
+    "ra-offload",
+    "ra-researcher",
+    "ra-verifier"
+  ],
+  "skills": [
+    "ra-triage",
+    "ra-token-guard",
+    "ra-build-ship",
+    "ra-ui-craft",
+    "ra-media-studio",
+    "ra-code-audit"
+  ],
+  "supported_ides": [
+    "antigravity",
+    "claude-code",
+    "cursor",
+    "codex-opencode"
+  ]
+}
