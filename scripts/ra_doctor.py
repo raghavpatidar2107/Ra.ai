@@ -84,7 +84,10 @@ def scan_repo_secrets(root: Path = REPO_ROOT) -> list[str]:
             if fname in EXCLUDED_FILES or fname.endswith(".log"):
                 continue
             fpath = base / fname
-            if fpath.suffix.lower() not in TEXT_EXTS and fname not in {".gitignore", ".env.example"}:
+            if (
+                fpath.suffix.lower() not in TEXT_EXTS
+                and fname not in {".gitignore", ".env.example"}
+            ):
                 continue
             try:
                 content = fpath.read_text(encoding="utf-8", errors="ignore")
@@ -207,6 +210,7 @@ def _format_human_report(report: dict[str, Any]) -> str:
     ide = report["ide_sync"]
     sec = report["secret_scan"]
     installed_clis = [k for k, v in report["clis"].items() if v]
+    sec_label = "PASS (0 hits)" if sec["ok"] else f"FAIL ({len(sec['hits'])} hits)"
     lines = [
         "=== Ra.ai v2.0 Doctor ===",
         f"Host: {sys_info['os']} {sys_info['arch']} | Python {sys_info['python']} | "
@@ -218,7 +222,7 @@ def _format_human_report(report: dict[str, Any]) -> str:
         f"IDE sync: {'OK' if ide['ok'] else 'FAIL'} | "
         f"AGENTS.md={ide['agents_md_lines']} lines | "
         f"~{ide['estimated_tokens']}/{ide['token_budget']} tokens",
-        f"Secret scan: {'PASS (0 hits)' if sec['ok'] else 'FAIL (' + str(len(sec['hits'])) + ' hits)'}",
+        f"Secret scan: {sec_label}",
         f"Overall: {'PASS' if report['ok'] else 'FAIL'}",
     ]
     return "\n".join(lines)

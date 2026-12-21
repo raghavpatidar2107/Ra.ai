@@ -6,6 +6,6 @@ alwaysApply: true
 Follow `AGENTS.md` (single source of truth in `core/`):
 - Run `python3 scripts/ra_context.py` before reading large files.
 - Offload bulk chunks/logs to `python3 scripts/ra_router.py`.
-- Load only 1–3 relevant skills from `.agents/skills/`.
+- Load only 1-3 relevant skills from `.agents/skills/`.
 - Persist key decisions in `.ra/memory.db` and handoffs in `.ra/handoff.json`.
 - Never print/commit secrets or skip real verification.

@@ -187,9 +187,7 @@ def _is_provider_configured(spec: ProviderSpec, env: dict[str, str]) -> bool:
         return bool(env.get(spec.env_key, "").strip())
     if not env.get(spec.env_key, "").strip():
         return False
-    if spec.extra_env_key and not env.get(spec.extra_env_key, "").strip():
-        return False
-    return True
+    return not (spec.extra_env_key and not env.get(spec.extra_env_key, "").strip())
 
 
 def _load_provider_config(
@@ -514,7 +512,11 @@ async def _async_main(argv: list[str] | None = None) -> int:
 
     if args.probe:
         try:
-            probe_res = await probe_provider_async(args.probe, env=env, timeout=min(args.timeout, 20.0))
+            probe_res = await probe_provider_async(
+                args.probe,
+                env=env,
+                timeout=min(args.timeout, 20.0),
+            )
         except RaConfigError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
