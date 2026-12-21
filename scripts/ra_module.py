@@ -105,9 +105,12 @@ def install_module(name: str, dry_run: bool = False) -> int:
             print("Error: 'uv' is required for isolated venv module installs.", file=sys.stderr)
             return 1
         target.mkdir(parents=True, exist_ok=True)
-        r1 = subprocess.run([uv, "venv", "--clear", str(target)], check=False)
+        venv_cmd = [uv, "venv", "--clear", "--python", "3.12", str(target)]
+        r1 = subprocess.run(venv_cmd, check=False)
         if r1.returncode != 0:
-            return r1.returncode
+            r1 = subprocess.run([uv, "venv", "--clear", str(target)], check=False)
+            if r1.returncode != 0:
+                return r1.returncode
         py = venv_python(name)
         r2 = subprocess.run([uv, "pip", "install", "--python", str(py), pkg], check=False)
         if r2.returncode != 0:
