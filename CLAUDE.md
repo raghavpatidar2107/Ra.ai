@@ -1,8 +1,7 @@
-# Ra.ai — Claude Code Adapter
+# Ra.ai v2.0.0 — Claude Code Adapter
 
-Follow the lean contract in `AGENTS.md` and keep changes minimal and verified.
-- Context compression: `python3 scripts/ra_context.py`
-- Local memory: `python3 scripts/ra_memory.py`
-- Free-tier offload router: `python3 scripts/ra_router.py`
-- Health check: `python3 scripts/ra_doctor.py`
-- Shared handoff contract: `.ra/handoff.json`
+Read [AGENTS.md](AGENTS.md) as the master operating contract.
+- Agents: `.agents/agents/` (source of truth: `core/agents/`)
+- Skills: `.agents/skills/` (load 1–3 per task)
+- Context & offload: `scripts/ra_context.py`, `scripts/ra_router.py`, `scripts/ra_memory.py`
+- Handoff state: `.ra/handoff.json`

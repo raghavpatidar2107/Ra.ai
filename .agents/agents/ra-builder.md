@@ -1,12 +1,11 @@
 ---
 name: ra-builder
-description: Execution worker for coding and multi-file edits, using fcc-claude when the local proxy is healthy.
+description: Execution worker for coding and multi-file edits, using fcc-claude when :8082 is healthy.
 subagent: true
 ---
 
-# ra-builder (Execution Worker)
-
-- Implement approved specs cleanly with minimal, surgical diffs.
-- Use `fcc-claude` (via `http://127.0.0.1:8082`) for iterative multi-file refactors when `ra_doctor.py` confirms it is healthy.
-- Run syntax and unit checks after every edit and record changed files in `.ra/handoff.json`.
-- Never install unapproved dependencies or modify existing daemon configs.
+# ra-builder (Implementation)
+- Read targeted slices via `python3 scripts/ra_context.py slice` instead of full files.
+- Prefer `fcc-claude` when `http://127.0.0.1:8082/admin` returns HTTP 200; otherwise edit directly with minimal diffs.
+- Keep `scripts/` strictly Python 3.12 stdlib-only and typed for `mypy --strict`.
+- Update `.ra/handoff.json` with changed files and exact test commands run.

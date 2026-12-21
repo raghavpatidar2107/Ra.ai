@@ -1,23 +1,18 @@
-# Ra.ai Native Windows PowerShell 7+ Installer (UTF-8 safe, no bash required)
+param(
+    [switch]$NonInteractive
+)
+
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-Write-Host "=== Ra.ai Windows Setup ==="
+$RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+Write-Host "[Ra.ai v2.0 Windows] Syncing core adapters..."
 
-foreach ($tool in @("python", "git")) {
-    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        Write-Error "Required tool missing: $tool (install via winget, e.g. winget install Python.Python.3.12)"
-        exit 1
-    }
-}
+python "$RootDir\scripts\ra_sync_ides.py" --root "$RootDir"
+python "$RootDir\scripts\ra_doctor.py" --root "$RootDir"
 
-if (Get-Command uv -ErrorAction SilentlyContinue) {
-    Write-Host "[OK] uv detected."
+if (-not $NonInteractive -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    python "$RootDir\scripts\ra_setup.py" --root "$RootDir"
 } else {
-    Write-Host "[NOTE] uv not detected (optional). Install via: winget install astral-sh.uv"
+    python "$RootDir\scripts\ra_setup.py" --root "$RootDir" --non-interactive
 }
-
-python (Join-Path $RepoRoot "scripts\ra_sync_ides.py")
-python (Join-Path $RepoRoot "scripts\ra_doctor.py")
-Write-Host "[DONE] Ra.ai Windows setup complete."

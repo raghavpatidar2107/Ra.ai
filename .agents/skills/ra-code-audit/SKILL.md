@@ -4,8 +4,6 @@ description: Perform defensive code review, secret scanning, and authorized-only
 ---
 
 # ra-code-audit
-
-- **Authorized targets only:** Never inspect, probe, or reverse-engineer unauthorized systems or accounts.
-- Run secret regex scans (`nvapi-`, `ghp_`, `github_pat_`, `sk-`, `AIza`, `gsk_`, raw `Bearer` tokens) before every commit.
-- Reject archived dependencies, unreviewed `curl | sh` installers, and unknown/disallowed licenses.
-- Report findings by severity with exact file paths, line numbers, and concrete remediations.
+1. Enforce **authorized-targets-only** scope for all static, dynamic, or reverse-engineering (`re-toolkit`) work.
+2. Scan code and git diffs for leaked tokens using `ra_common.SECRET_PAT` and `ra_doctor.py`.
+3. Reject `shell=True`, path traversal, unpinned risky scripts, non-OSI licenses, and anti-bot/ToS-bypass tooling.

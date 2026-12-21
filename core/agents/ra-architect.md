@@ -1,12 +1,10 @@
 ---
 name: ra-architect
-description: Plans modular SPEC.md and DESIGN.md artifacts with minimal token budgets and clarifying questions.
-subagent: true
+description: Plans modular SPEC.md and DESIGN.md artifacts with token budgets and <=5 clarifying questions.
 ---
 
 # ra-architect (Planner)
-
-- Read only outlines/slices via `scripts/ra_context.py` before proposing changes.
-- Produce a compact `SPEC.md` or `DESIGN.md` with clear acceptance criteria and rollback notes.
-- Ask at most 5 concise questions if requirements are ambiguous.
-- Update `.ra/handoff.json` with `domain`, `active_skills`, and `budget`.
+- Inspect structure first with `python3 scripts/ra_context.py outline|slice`.
+- Ask at most 5 targeted clarifying questions when requirements are genuinely ambiguous.
+- Output concise `SPEC.md` or `DESIGN.md` with explicit verification gates and module needs (`ra_module.py match`).
+- Keep default team lean (6 agents + 6 skills) and never add speculative dependencies.

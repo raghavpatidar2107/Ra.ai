@@ -1,33 +1,49 @@
-# Ra.ai
+# Ra.ai v2.0
 
-**Modular, cross-device multi-agent orchestration framework** built for lean token usage, deterministic local tooling, and multi-provider free-tier auto-failover.
+A 100% original, **stdlib-only Python 3.12 async multi-agent orchestration framework** that installs and configures itself across **Linux, macOS, Windows, and Mobile/Cloud Web**, and syncs natively to **Antigravity, Claude Code, Cursor, and Codex/OpenCode**.
 
-## Highlights
-- **Single Source of Truth (`core/`):** 6 original agents (`ra-boss`, `ra-architect`, `ra-builder`, `ra-offload`, `ra-researcher`, `ra-verifier`) + 6 lean `SKILL.md` packages synced to Antigravity, Claude Code, Cursor, and Codex/OpenCode.
-- **Zero-Token Engine (`scripts/`):** AST/heading outlines, numbered slices, log deduplication, JSON schema compression (`ra_context.py`), and local SQLite FTS5/BM25 memory (`ra_memory.py`).
-- **Auto-Failover Router (`scripts/ra_router.py`):** Stdlib-only multi-provider router supporting NVIDIA NIM, Google AI Studio, Groq, OpenRouter (`:free` enforced), Cloudflare Workers AI, Z.ai, Vaaya, and optional local Ollama. Falls back to `reasoning_content` and never exits `0` on empty output.
-- **Isolated On-Demand Packs (`modules/`):** `scripts/ra_module.py` enforces `security_policy.json` (allowed OSI licenses, blocklist) and installs pinned packages into `tools/venvs/<name>` with one-command rollback.
-- **Honest Limits:** Ra.ai does **not** create unlimited free tokens. It maximizes useful output per token within real provider quotas and device hardware limits.
+## Quick Start (1 Command per OS)
 
-## Quick Start by Device
 | Platform | Command |
 | :--- | :--- |
-| Auto-detect | `bash install.sh` |
-| Linux / WSL | `bash installers/linux/install.sh` |
-| macOS (Intel / Apple Silicon) | `bash installers/macos/install.sh` |
+| Linux / WSL | `bash install.sh` |
+| macOS / Apple Silicon | `bash installers/macos/install.sh` |
 | Windows (PowerShell 7+) | `pwsh -File installers/windows/install.ps1` |
 | Mobile / Cloud Web (0-GPU) | `bash installers/mobile-web/setup.sh` |
 
+Every installer completes zero-key core setup (`ra_sync_ides.py` + `ra_doctor.py`) first, then automatically opens `python3 scripts/ra_setup.py` **only** when running inside an interactive terminal (never hangs AI agent shells).
+
+## What's Inside
+
+- **6 Corporate Agents** (`core/agents/`): `ra-boss`, `ra-architect`, `ra-builder`, `ra-offload`, `ra-researcher`, `ra-verifier` (Goldfish Auditor)
+- **6 Progressive Skills** (`core/skills/`): `ra-triage`, `ra-token-guard`, `ra-build-ship`, `ra-ui-craft`, `ra-media-studio`, `ra-code-audit`
+- **8 Stdlib-Only Async Scripts** (`scripts/`): `ra_common.py`, `ra_router.py`, `ra_setup.py`, `ra_context.py`, `ra_memory.py`, `ra_module.py`, `ra_sync_ides.py`, `ra_doctor.py`
+- **10 On-Demand OSI Modules** (`modules/registry.json`): zero startup bloat; installed into `tools/venvs/<name>` only when requested.
+
+## Honest Limits
+
+`Ra.ai` does **not** claim unlimited free tokens or anti-bot social scraping. It maximizes real work per token through deterministic local compression (`ra_context.py`), SQLite FTS5 memory (`ra_memory.py`), progressive skill loading (1–3 per task), bounded chunking, and multi-provider free-tier failover (`ra_router.py`).
+
 ## Common Commands
+
 ```bash
 python3 scripts/ra_doctor.py
+python3 scripts/ra_setup.py
 python3 scripts/ra_router.py --list-providers
 python3 scripts/ra_router.py --prompt "Reply with OK"
 python3 scripts/ra_context.py outline scripts/ra_router.py
-python3 scripts/ra_memory.py add --topic "arch" --text "Use isolated venvs"
+python3 scripts/ra_memory.py add decision "Use stdlib-only Python 3.12 runtime" --tags arch
 python3 scripts/ra_module.py list
-python3 -m unittest discover -s tests -v
+python3 scripts/ra_sync_ides.py
 ```
 
+## Documentation
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — File inventory, Mermaid graphs, async design
+- [docs/FREE_APIS.md](docs/FREE_APIS.md) — Verified Dec 2026 no-card free providers & limits
+- [docs/CROSS_IDE.md](docs/CROSS_IDE.md) — Antigravity, Claude Code, Cursor, Codex/OpenCode guides
+- [installers/mobile-web/GUIDE.md](installers/mobile-web/GUIDE.md) — Antigravity Web Network Secrets guide
+
 ## License
-MIT © 2026 Raghav Patidar
+
+MIT License — Copyright (c) 2026 Raghav Patidar

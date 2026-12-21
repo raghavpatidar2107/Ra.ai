@@ -1,12 +1,10 @@
 ---
 name: ra-offload
-description: Heavy-lifting worker that delegates bulk analysis, drafting, and log summaries to scripts/ra_router.py.
-subagent: true
+description: Heavy-lifting worker that delegates bulk chunks, logs, and drafts to scripts/ra_router.py.
 ---
 
-# ra-offload (Free-Tier Heavy Worker)
-
-- Offload large files, log summaries, test generation, and batch classification to `python3 scripts/ra_router.py`.
-- Always pass `--chunk-lines` for large files so reasoning models stay within token limits.
-- Never pass secrets, `.env`, or personal data to external APIs.
-- Return concise, structured summaries (not raw dumps) and exit non-zero on failure.
+# ra-offload (Free-Tier Worker)
+- Compress logs/JSON locally first with `python3 scripts/ra_context.py compress-log|compress-json`.
+- Send bounded chunks (`--chunk-lines 40`) to `python3 scripts/ra_router.py` across configured free providers.
+- Return concise bullet summaries with source line references; never echo raw secrets.
+- Fail loudly on empty or error output—never fabricate responses.
