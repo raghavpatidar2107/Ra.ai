@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "modules": {
+    "data": {
+      "description": "CPU-friendly local analytical SQL engine for CSV, JSON, and Parquet.",
+      "keywords": ["sql", "data", "csv", "parquet", "analytics", "duckdb", "bi"],
+      "install_type": "uv_venv",
+      "package": "duckdb==1.2.2",
+      "license": "MIT",
+      "requires_gpu": false,
+      "verify_cmd": "python -c \"import duckdb; print(duckdb.sql('SELECT 42 AS ok').fetchone()[0])\""
+    },
+    "web-extract": {
+      "description": "Lawful public-page markdown and structured web extraction.",
+      "keywords": ["crawl", "extract", "webpage", "markdown", "research", "scrape"],
+      "install_type": "uv_venv",
+      "package": "crawl4ai==0.6.3",
+      "license": "Apache-2.0",
+      "requires_gpu": false,
+      "verify_cmd": "python -c \"import crawl4ai; print('crawl4ai_ok')\""
+    },
+    "code-graph": {
+      "description": "Built-in Ra.ai Python AST import and function call graph helper.",
+      "keywords": ["ast", "graph", "imports", "architecture", "refactor", "symbols"],
+      "install_type": "builtin",
+      "package": "scripts/ra_context.py",
+      "license": "MIT",
+      "requires_gpu": false,
+      "verify_cmd": "python3 scripts/ra_context.py outline scripts/ra_router.py"
+    },
+    "ui-qa": {
+      "description": "Optional browser E2E testing pack (skip if chrome-devtools MCP is attached).",
+      "keywords": ["playwright", "e2e", "browser", "dom", "ui", "screenshot", "qa"],
+      "install_type": "uv_venv",
+      "package": "playwright==1.51.0",
+      "license": "Apache-2.0",
+      "requires_gpu": false,
+      "verify_cmd": "python -c \"import playwright; print('playwright_ok')\""
+    },
+    "video-ffmpeg": {
+      "description": "Checks local FFmpeg binary for code-driven video, audio, and clip pipelines.",
+      "keywords": ["video", "audio", "ffmpeg", "subtitle", "clip", "media", "render"],
+      "install_type": "system_check",
+      "package": "ffmpeg",
+      "license": "Apache-2.0",
+      "requires_gpu": false,
+      "verify_cmd": "ffmpeg -version | head -n 1"
+    },
+    "sec-audit": {
+      "description": "Authorized-only static inspection and secret-scanning helpers.",
+      "keywords": ["security", "audit", "static", "secret", "authorized", "vulnerability"],
+      "install_type": "builtin",
+      "package": "tests/test_secret_scan.py",
+      "license": "MIT",
+      "requires_gpu": false,
+      "verify_cmd": "python3 -m unittest tests/test_secret_scan.py"
+    }
+  }
+}

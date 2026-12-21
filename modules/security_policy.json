@@ -1,0 +1,28 @@
+{
+  "allowed_osi_licenses": [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "PSF-2.0"
+  ],
+  "blocked_licenses": [
+    "NOASSERTION",
+    "NONE",
+    "UNKNOWN",
+    "PROPRIETARY",
+    "AGPL-3.0"
+  ],
+  "blocked_patterns": [
+    "curl|sh",
+    "curl -fsSL",
+    "wget|bash",
+    "session-hijack",
+    "cookie-steal",
+    "captcha-bypass",
+    "anti-bot-evasion",
+    "archived-repo"
+  ],
+  "notes": "Hard-reject policy enforced by scripts/ra_module.py before installing any on-demand pack."
+}
