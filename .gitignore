@@ -1,23 +1,35 @@
-# Secrets & local environment
+# Secrets & local runtime state (never commit)
 .env
 .env.*
 !.env.example
+*.env
+!*.env.example
+*.log
 *.pem
 *.key
-
-# Logs & runtime artifacts
-*.log
-.ra/memory.db
-.ra/memory.db-*
-.ra/cache/
-.ra/handoff.json
-
-# Isolated on-demand module installs
+.ra/
 tools/
 
-# Python / Node caches
+# Python caches & build artifacts
 __pycache__/
 *.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# Test, lint, type & coverage artifacts
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
 .pytest_cache/
-node_modules/
+.ruff_cache/
+
+# OS & editor junk
 .DS_Store
+Thumbs.db
+*.swp
+*.swo
