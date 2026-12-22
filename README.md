@@ -7,7 +7,13 @@ A 100% free, **stdlib-only Python 3.12 async multi-agent orchestration framework
 **Prerequisites:** Python 3.12+ and Git.
 
 ```bash
-git clone https://github.com/raghavpatidar2107/Ra.ai.git && cd Ra.ai
+# Linux / macOS / WSL (1-line clone + install)
+git clone https://github.com/raghavpatidar2107/Ra.ai.git && cd Ra.ai && bash install.sh
+```
+
+```powershell
+# Windows PowerShell 7+ (1-line clone + install)
+git clone https://github.com/raghavpatidar2107/Ra.ai.git; cd Ra.ai; pwsh -File installers/windows/install.ps1
 ```
 
 | Platform | Command |
@@ -72,7 +78,8 @@ python3 scripts/ra_doctor.py
 python3 scripts/ra_setup.py
 python3 scripts/ra_router.py --list-providers
 python3 scripts/ra_router.py --prompt "Reply with OK"
-python3 scripts/ra_router.py --parallel-tasks tasks.json --max-workers 4
+python3 scripts/ra_router.py --thinking auto|off|low|medium|high --prompt "Design an API schema"
+python3 scripts/ra_router.py --parallel-tasks tasks.json --max-workers 4 --thinking off
 python3 scripts/ra_router.py --reset-health
 python3 scripts/ra_context.py outline scripts/ra_router.py
 python3 scripts/ra_memory.py add decision "Use stdlib-only Python 3.12 runtime" --tags arch
