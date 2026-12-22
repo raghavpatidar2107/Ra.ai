@@ -4,39 +4,39 @@
 
 ```mermaid
 flowchart TD
-    User["User / IDE Request"] --> Boss["ra-boss (Sequential-First Triage)"]
-    Boss --> Arch["ra-architect (SPEC / DESIGN)"]
-    Boss --> Builder["ra-builder (fcc-claude / Edits)"]
-    Boss --> Offload["ra-offload (ra_router.py)"]
-    Boss --> Research["ra-researcher (Lawful Public Docs)"]
-    Offload -. "Independent Only (2-4 max)" .-> Pool["Power+Token Failover Pool (.ra/provider_health.json)"]
-    Builder --> Verify["ra-verifier (Goldfish Auditor)"]
+    User["User / IDE<br/>Request"] --> Boss["ra-boss<br/>(Sequential-First Triage)"]
+    Boss --> Arch["ra-architect<br/>(SPEC / DESIGN)"]
+    Boss --> Builder["ra-builder<br/>(fcc-claude / Edits)"]
+    Boss --> Offload["ra-offload<br/>(ra_router.py)"]
+    Boss --> Research["ra-researcher<br/>(Lawful Public Docs)"]
+    Offload -. "Independent Only<br/>(2-4 max)" .-> Pool["Power+Token Failover Pool<br/>(.ra/provider_health.json)"]
+    Builder --> Verify["ra-verifier<br/>(Goldfish Auditor)"]
     Pool --> Verify
     Research --> Verify
-    Verify --> State[".ra/memory.db (FTS5) + .ra/handoff.json"]
+    Verify --> State[".ra/memory.db (FTS5)<br/>+ .ra/handoff.json"]
 ```
 
 ## 4-IDE Native Sync Graph
 
 ```mermaid
-flowchart LR
-    Core["core/ (6 agents + 6 skills + manifest.json)"] --> Sync["scripts/ra_sync_ides.py"]
-    Sync --> AG["Antigravity: AGENTS.md + .agents/"]
-    Sync --> CC["Claude Code: CLAUDE.md + .claude/ + .mcp.json"]
-    Sync --> CU["Cursor: .cursor/rules/ra-ai.mdc + .cursor/agents/"]
-    Sync --> CX["Codex/OpenCode: AGENTS.md + .codex/agents/*.toml"]
+flowchart TD
+    Core["core/<br/>(6 agents + 6 skills<br/>+ manifest.json)"] --> Sync["scripts/ra_sync_ides.py"]
+    Sync --> AG["Antigravity:<br/>AGENTS.md + .agents/"]
+    Sync --> CC["Claude Code:<br/>CLAUDE.md + .claude/<br/>+ .mcp.json"]
+    Sync --> CU["Cursor:<br/>.cursor/rules/ra-ai.mdc<br/>+ .cursor/agents/"]
+    Sync --> CX["Codex / OpenCode:<br/>AGENTS.md<br/>+ .codex/agents/*.toml"]
 ```
 
 ## Power+Token Failover Flow
 
 ```mermaid
-flowchart LR
-    Req["Task Prompt"] --> Rank["Sort Active Keys by Power+Token Score"]
-    Rank --> Skip["Skip Providers in Cooldown (.ra/provider_health.json)"]
-    Skip --> Call["Call Top Healthy Provider"]
-    Call -- "200 OK + non-empty" --> Out["Return Result"]
-    Call -- "401/403 (1800s) | 402/429 (300s/Retry-After) | 5xx/Timeout (120s)" --> Cool["Record Cooldown Atomically"]
-    Cool --> Next["Failover Immediately to Next Healthy Provider"]
+flowchart TD
+    Req["Task Prompt"] --> Rank["Sort Active Keys by<br/>Power+Token Score"]
+    Rank --> Skip["Skip Providers in Cooldown<br/>(.ra/provider_health.json)"]
+    Skip --> Call["Call Top Healthy<br/>Provider"]
+    Call -- "200 OK<br/>+ non-empty" --> Out["Return Result"]
+    Call -- "401/403 (1800s)<br/>402/429 (300s / Retry-After)<br/>5xx / Timeout (120s)" --> Cool["Record Cooldown<br/>Atomically"]
+    Cool --> Next["Failover Immediately to<br/>Next Healthy Provider"]
 ```
 
 ## Module Dependency Graph
