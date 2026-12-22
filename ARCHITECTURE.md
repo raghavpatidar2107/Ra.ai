@@ -3,40 +3,61 @@
 ## Orchestration & Bounded Parallel Helper Flow
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    padding: 16
+---
 flowchart TD
-    User["User / IDE<br/>Request"] --> Boss["ra-boss<br/>(Sequential-First Triage)"]
-    Boss --> Arch["ra-architect<br/>(SPEC / DESIGN)"]
-    Boss --> Builder["ra-builder<br/>(fcc-claude / Edits)"]
-    Boss --> Offload["ra-offload<br/>(ra_router.py)"]
-    Boss --> Research["ra-researcher<br/>(Lawful Public Docs)"]
-    Offload -. "Independent Only<br/>(2-4 max)" .-> Pool["Power+Token Failover Pool<br/>(.ra/provider_health.json)"]
-    Builder --> Verify["ra-verifier<br/>(Goldfish Auditor)"]
+    User["User / IDE\nRequest"] --> Boss["ra-boss\nSequential"]
+    Boss --> Arch["ra-architect\nSPEC / DESIGN"]
+    Boss --> Builder["ra-builder\nfcc-claude"]
+    Boss --> Offload["ra-offload\nra_router.py"]
+    Boss --> Research["ra-researcher\nPublic Docs"]
+    Offload -. "Independent\n(2-4 max)" .-> Pool["Power+Token\nFailover Pool"]
+    Builder --> Verify["ra-verifier\nGoldfish Audit"]
     Pool --> Verify
     Research --> Verify
-    Verify --> State[".ra/memory.db (FTS5)<br/>+ .ra/handoff.json"]
+    Verify --> State[".ra/memory.db\n+ handoff.json"]
 ```
 
 ## 4-IDE Native Sync Graph
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    padding: 16
+---
 flowchart TD
-    Core["core/<br/>(6 agents + 6 skills<br/>+ manifest.json)"] --> Sync["scripts/ra_sync_ides.py"]
-    Sync --> AG["Antigravity:<br/>AGENTS.md + .agents/"]
-    Sync --> CC["Claude Code:<br/>CLAUDE.md + .claude/<br/>+ .mcp.json"]
-    Sync --> CU["Cursor:<br/>.cursor/rules/ra-ai.mdc<br/>+ .cursor/agents/"]
-    Sync --> CX["Codex / OpenCode:<br/>AGENTS.md<br/>+ .codex/agents/*.toml"]
+    Core["core/\n6 agents\n6 skills"] --> Sync["scripts/\nra_sync_ides"]
+    Sync --> AG["Antigravity:\nAGENTS.md\n.agents/"]
+    Sync --> CC["Claude Code:\nCLAUDE.md\n.claude/\n.mcp.json"]
+    Sync --> CU["Cursor:\nra-ai.mdc\n.cursor/"]
+    Sync --> CX["Codex CLI:\nAGENTS.md\n.codex/agents"]
 ```
 
 ## Power+Token Failover Flow
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    padding: 16
+---
 flowchart TD
-    Req["Task Prompt"] --> Rank["Sort Active Keys by<br/>Power+Token Score"]
-    Rank --> Skip["Skip Providers in Cooldown<br/>(.ra/provider_health.json)"]
-    Skip --> Call["Call Top Healthy<br/>Provider"]
-    Call -- "200 OK<br/>+ non-empty" --> Out["Return Result"]
-    Call -- "401/403 (1800s)<br/>402/429 (300s / Retry-After)<br/>5xx / Timeout (120s)" --> Cool["Record Cooldown<br/>Atomically"]
-    Cool --> Next["Failover Immediately to<br/>Next Healthy Provider"]
+    Req["Task Prompt"] --> Rank["Rank Keys by\nPower+Token"]
+    Rank --> Skip["Skip Cooldown\nhealth.json"]
+    Skip --> Call["Call Top\nProvider"]
+    Call -- "200 OK\nnon-empty" --> Out["Return Result"]
+    Call -- "401/403 1800s\n402/429 300s\n5xx/TO 120s" --> Cool["Record\nCooldown"]
+    Cool --> Next["Failover to\nNext Provider"]
 ```
 
 ## Module Dependency Graph
