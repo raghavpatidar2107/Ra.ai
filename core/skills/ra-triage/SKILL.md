@@ -1,10 +1,11 @@
 ---
 name: ra-triage
-description: Classify incoming tasks by domain, ask concise clarifying questions when ambiguous, and select the minimal team and skills.
+description: Classify tasks by domain, decide sequential vs on-demand parallel helpers, and match minimal skills/modules.
 ---
 
 # ra-triage
 1. Classify domain (backend, frontend/UI, data, media, security/audit, research).
 2. If ambiguous, ask at most 5 crisp clarifying questions before editing code.
-3. Select only 1–3 relevant skills from `.agents/skills/` and match optional packs via `python3 scripts/ra_module.py match "<task>"`.
-4. Record decisions in `.ra/handoff.json` before invoking `ra-builder` or `ra-offload`.
+3. Choose **sequential core** by default; enable temporary parallel helpers (2-4 max) ONLY for independent subtasks.
+4. Load only 1-3 skills and match optional packs via `python3 scripts/ra_module.py match "<task>"`.
+5. Record the plan in `.ra/handoff.json` before delegating.

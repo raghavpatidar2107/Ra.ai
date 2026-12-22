@@ -1,0 +1,4 @@
+name = "ra-builder"
+description = "Execution worker for coding and multi-file edits, using fcc-claude when :8082 is healthy."
+sandbox_mode = "workspace-write"
+developer_instructions = "# ra-builder (Implementation)\n- Read targeted slices via `python3 scripts/ra_context.py slice` instead of full files.\n- Prefer `fcc-claude` when `http://127.0.0.1:8082/admin` returns HTTP 200; otherwise edit directly with minimal diffs.\n- Keep `scripts/` strictly Python 3.12 stdlib-only and typed for `mypy --strict`.\n- Never use parallel helpers for sequential dependent edits; record changed files and test commands in `.ra/handoff.json`."

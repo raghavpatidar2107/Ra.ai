@@ -1,12 +1,14 @@
 {
   "name": "Ra.ai",
-  "version": "2.0.0",
+  "version": "1.0.0",
   "owner": "raghavpatidar2107",
   "license": "MIT",
   "customization_token_budget": 20000,
   "max_active_skills_per_task": 3,
+  "max_parallel_helpers": 4,
   "handoff_contract": ".ra/handoff.json",
   "memory_db": ".ra/memory.db",
+  "provider_health": ".ra/provider_health.json",
   "agents": [
     "ra-boss",
     "ra-architect",
@@ -27,6 +29,6 @@
     "antigravity",
     "claude-code",
     "cursor",
-    "codex-opencode"
+    "codex"
   ]
 }

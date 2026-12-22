@@ -10,9 +10,9 @@ for arg in "$@"; do
 done
 
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
-echo "[Ra.ai v2.0 macOS] Arch=$ARCH | Brew=$(command -v brew >/dev/null 2>&1 && echo yes || echo no)"
+echo "[Ra.ai macOS] Arch=$ARCH | Brew=$(command -v brew >/dev/null 2>&1 && echo yes || echo no)"
 if [ "$ARCH" = "arm64" ]; then
-  echo "[Ra.ai v2.0 macOS] Apple Silicon detected (Metal acceleration available for optional local engines)."
+  echo "[Ra.ai macOS] Apple Silicon detected (Metal acceleration available for optional local engines)."
 fi
 
 python3 "$ROOT_DIR/scripts/ra_sync_ides.py" --root "$ROOT_DIR"

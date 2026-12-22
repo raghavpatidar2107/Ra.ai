@@ -1,27 +1,25 @@
-# Ra.ai v2.0 Handoff & Runtime Architecture
+# Ra.ai Handoff & On-Demand Helper Lifecycle
 
 See the full repository map in [../ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ## `.ra/handoff.json` Contract
 
-Agents exchange compact state through `.ra/handoff.json` (gitignored):
+Agents exchange compact state atomically via `ra_common.read_handoff_async` / `ra_common.write_handoff_async`:
 
 ```json
 {
-  "task_id": "2026-12-21-example",
+  "task_id": "2026-12-22-example",
   "stage": "BUILD",
   "owner": "ra-builder",
   "active_skills": ["ra-build-ship", "ra-token-guard"],
   "changed_files": ["scripts/ra_router.py"],
-  "decisions": ["Use qwen/qwen4-35b-a3b as default NVIDIA NIM model"],
-  "verification": {
-    "ruff": "pass",
-    "mypy": "pass",
-    "pytest_branch_cov": 92.4
-  }
+  "decisions": ["Use Power+Token ranking across active provider pool"],
+  "updated_at": "2026-12-22T09:00:00+00:00"
 }
 ```
 
-## 6-Stage Loop
+## On-Demand Parallel Helper Policy
 
-`DEFINE -> PLAN -> BIND -> BUILD -> VERIFY -> GOLDFISH AUDIT`
+- **Default:** Single-thread sequential core (`ra-boss` + 1 active worker).
+- **Parallel Trigger:** Spawn 2-4 bounded workers (`--parallel-tasks <json>`) ONLY for truly independent subtasks (multi-source research, non-overlapping file audits, independent bulk chunks).
+- **Immediate Teardown:** Workers return only compact JSON summaries and exit immediately.

@@ -9,7 +9,7 @@ for arg in "$@"; do
   fi
 done
 
-echo "[Ra.ai v2.0 Linux/WSL] Syncing core adapters..."
+echo "[Ra.ai Linux/WSL] Syncing 4-IDE native adapters..."
 python3 "$ROOT_DIR/scripts/ra_sync_ides.py" --root "$ROOT_DIR"
 python3 "$ROOT_DIR/scripts/ra_doctor.py" --root "$ROOT_DIR"
 
