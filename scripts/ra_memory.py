@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ra.ai v2.0 async SQLite FTS5/BM25 project memory with guaranteed close."""
+"""Ra.ai async SQLite FTS5/BM25 project memory with guaranteed close."""
 
 from __future__ import annotations
 

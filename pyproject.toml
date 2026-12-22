@@ -1,6 +1,6 @@
 [project]
 name = "ra-ai"
-version = "2.0.0"
+version = "1.0.0"
 description = "Stdlib-only Python 3.12 async multi-agent orchestration framework for Antigravity, Claude Code, Cursor, and Codex/OpenCode."
 readme = "README.md"
 license = { text = "MIT" }

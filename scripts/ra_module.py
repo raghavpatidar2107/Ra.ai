@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ra.ai v2.0 async isolated on-demand module manager (no shell=True)."""
+"""Ra.ai async isolated on-demand module manager (no shell=True)."""
 
 from __future__ import annotations
 
