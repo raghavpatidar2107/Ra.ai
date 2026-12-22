@@ -107,8 +107,58 @@ class TestModulesAndSync(unittest.TestCase):
             ):
                 asyncio.run(ra_module.install_module_async("data", venvs_dir=venvs))
 
+            # Failed venv create & failed pip install
+            async def _fail_subproc(args: list[str], **kwargs: object) -> tuple[int, str, str]:
+                return 1, "", "boom"
+
+            with patch.object(ra_module.shutil, "which", return_value="/usr/bin/uv"), patch.object(
+                ra_module, "run_subprocess_async", side_effect=_fail_subproc
+            ), self.assertRaises(ra_common.RaModuleError):
+                asyncio.run(ra_module.install_module_async("data", venvs_dir=venvs))
+
+            # Unsupported install_type & missing package & empty verify_cmd
+            bad_reg = Path(tmp) / "reg.json"
+            bad_reg.write_text(
+                json.dumps(
+                    {
+                        "modules": {
+                            "bad-type": {"license": "MIT", "install_type": "unknown"},
+                            "no-pkg": {"license": "MIT", "install_type": "uv_venv"},
+                            "no-verify": {"license": "MIT", "install_type": "builtin"},
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ra_common.RaModuleError):
+                asyncio.run(
+                    ra_module.install_module_async(
+                        "bad-type", registry_path=bad_reg, venvs_dir=venvs
+                    )
+                )
+            with self.assertRaises(ra_common.RaModuleError):
+                asyncio.run(
+                    ra_module.install_module_async(
+                        "no-pkg", registry_path=bad_reg, venvs_dir=venvs
+                    )
+                )
+            with self.assertRaises(ra_common.RaModuleError):
+                asyncio.run(
+                    ra_module.install_module_async(
+                        "no-verify", registry_path=bad_reg, venvs_dir=venvs
+                    )
+                )
+
+            with self.assertRaises(ra_common.RaModuleError):
+                ra_module._resolve_verify_args("", None)
+
+            with self.assertRaises(ra_common.RaSecurityError):
+                asyncio.run(ra_module.uninstall_module_async("../escape", venvs_dir=venvs))
+
         self.assertEqual(ra_module.main(["list"]), 0)
         self.assertEqual(ra_module.main(["match", "sql csv"]), 0)
+        self.assertEqual(ra_module.main(["install", "code-graph"]), 0)
+        self.assertEqual(ra_module.main(["uninstall", "nonexistent-pack"]), 0)
         self.assertEqual(ra_module.main(["verify", "code-graph"]), 0)
         self.assertEqual(ra_module.main(["verify", "../bad"]), 1)
         self.assertEqual(ra_module.main(["verify", "unknown-mod"]), 1)
