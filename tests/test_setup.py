@@ -108,7 +108,7 @@ class TestSetup(unittest.TestCase):
                 )
             self.assertEqual(res["added"], [])
             self.assertTrue(env_file.is_file())
-            self.assertTrue(any("miss free multi-provider" in line for line in out))
+            self.assertTrue(any("miss free cloud offload" in line for line in out))
 
     def test_wizard_option1_and_option2_lt_max(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,6 +156,7 @@ class TestSetup(unittest.TestCase):
                         "name": "cloudflare",
                         "env_key": "CLOUDFLARE_API_TOKEN",
                         "default_model": "m",
+                        "power_token_score": 71.1,
                         "signup_url": "https://dash.cloudflare.com/",
                         "notes": "",
                         "live_free_models": 3,
