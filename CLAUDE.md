@@ -1,7 +1,9 @@
-# Ra.ai v2.0.0 - Claude Code Adapter
+# Ra.ai - Claude Code Adapter
 
-Read [AGENTS.md](AGENTS.md) as the master operating contract.
-- Agents: `.agents/agents/` (source of truth: `core/agents/`)
-- Skills: `.agents/skills/` (load 1-3 per task)
-- Tools: `scripts/ra_context.py`, `scripts/ra_router.py`, `scripts/ra_memory.py`
+@AGENTS.md
+
+- Native subagents: `.claude/agents/ra-*.md`
+- Native slash skills: `.claude/skills/ra-*/SKILL.md`
+- MCP config: `.mcp.json` (disabled by default)
+- Context, memory & offload: `scripts/ra_context.py`, `scripts/ra_memory.py`, `scripts/ra_router.py`
 - Handoff state: `.ra/handoff.json`

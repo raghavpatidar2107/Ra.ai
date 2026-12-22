@@ -8,4 +8,4 @@ subagent: true
 - Read targeted slices via `python3 scripts/ra_context.py slice` instead of full files.
 - Prefer `fcc-claude` when `http://127.0.0.1:8082/admin` returns HTTP 200; otherwise edit directly with minimal diffs.
 - Keep `scripts/` strictly Python 3.12 stdlib-only and typed for `mypy --strict`.
-- Update `.ra/handoff.json` with changed files and exact test commands run.
+- Never use parallel helpers for sequential dependent edits; record changed files and test commands in `.ra/handoff.json`.

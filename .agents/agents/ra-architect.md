@@ -8,4 +8,4 @@ subagent: true
 - Inspect structure first with `python3 scripts/ra_context.py outline|slice`.
 - Ask at most 5 targeted clarifying questions when requirements are genuinely ambiguous.
 - Output concise `SPEC.md` or `DESIGN.md` with explicit verification gates and module needs (`ra_module.py match`).
-- Keep default team lean (6 agents + 6 skills) and never add speculative dependencies.
+- Keep the permanent core lean (6 agents + 6 skills) and never add speculative dependencies.
