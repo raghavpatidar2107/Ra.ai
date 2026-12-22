@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Ra.ai cross-platform entry installer (auto-detects OS; non-interactive core first, TTY wizard optional)
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

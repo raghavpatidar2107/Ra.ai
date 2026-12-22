@@ -4,6 +4,12 @@ A 100% free, **stdlib-only Python 3.12 async multi-agent orchestration framework
 
 ## Quick Start (1 Command per OS)
 
+**Prerequisites:** Python 3.12+ and Git.
+
+```bash
+git clone https://github.com/raghavpatidar2107/Ra.ai.git && cd Ra.ai
+```
+
 | Platform | Command |
 | :--- | :--- |
 | Linux / WSL | `bash install.sh` |
@@ -17,6 +23,35 @@ Every installer completes zero-key core setup (`ra_sync_ides.py` + `ra_doctor.py
 
 - **0-API Mode:** All 6 agents, 6 skills, 4-IDE native adapters, local `ra_context.py`, `ra_memory.py`, `ra_module.py`, and your IDE's built-in model (or local Ollama) work immediately.
 - **Multi-API Failover Pool (10 Choices, Up to 5 Active):** Share one pooled failover chain across 9 no-card free cloud providers + optional Ollama, ranked automatically by **Power+Token composite score** with instant cooldown failover (`.ra/provider_health.json`).
+
+## How Agents Work (First Run)
+
+Open the cloned `Ra.ai` folder directly in your preferred IDE/CLI — native adapters are already synced:
+
+- **Antigravity:** Reads `AGENTS.md`, `.agents/agents/`, `.agents/skills/`, and `.agents/mcp_config.json`.
+- **Claude Code / `fcc-claude`:** Reads `CLAUDE.md` (`@AGENTS.md`), `.claude/agents/`, `.claude/skills/`, and `.mcp.json`.
+- **Cursor:** Reads `.cursor/rules/ra-ai.mdc`, `.cursor/agents/`, and `.agents/skills/`.
+- **Codex CLI / OpenCode:** Reads `AGENTS.md`, `.codex/agents/*.toml`, and `.agents/skills/`.
+
+Then give a single task (for example: *"Add a CSV export command with unit tests"*). `Ra.ai` executes the 6-agent flow (`DEFINE -> PLAN -> BIND -> BUILD -> VERIFY -> GOLDFISH AUDIT`):
+
+1. `ra-boss` triages the task using 1–3 progressive skills (`ra-triage`, `ra-token-guard`, `ra-build-ship`).
+2. `ra-architect` checks outlines via `ra_context.py` and writes a concise plan (asking at most 5 questions if unclear).
+3. `ra-builder` edits code sequentially (using `fcc-claude` when `http://127.0.0.1:8082/admin` is HTTP 200).
+4. `ra-offload` compresses bulk logs/JSON and routes chunks across the free failover pool — spinning up **2–4 bounded parallel helpers** (`--parallel-tasks`) *only* for truly independent subtasks, then shutting them down immediately.
+5. `ra-researcher` fetches lawful public docs with citations when external context is needed.
+6. `ra-verifier` runs an independent Goldfish audit (tests, coverage, secret scan, branding scan) before completion.
+
+State persists cleanly across sessions in `.ra/memory.db` and `.ra/handoff.json`.
+
+## Troubleshooting
+
+| Issue | Fix |
+| :--- | :--- |
+| Python `< 3.12` | Install Python 3.12+ (`pyenv`, `brew install python@3.12`, or `uv python install 3.12`) and re-run the installer. |
+| Windows PowerShell policy | Run `pwsh -ExecutionPolicy Bypass -File installers/windows/install.ps1` (or `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`). |
+| API timeout / stale cooldown | Run `python3 scripts/ra_router.py --reset-health` and retry, or check `python3 scripts/ra_router.py --list-providers`. |
+| Port `8082` conflict | Stop the conflicting process on `127.0.0.1:8082` (or run without `fcc-server` — `ra-builder` works directly). |
 
 ## What's Inside
 
