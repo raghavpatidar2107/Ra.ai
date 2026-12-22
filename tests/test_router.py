@@ -513,6 +513,152 @@ class TestRouter(unittest.TestCase):
             ):
                 self.assertEqual(ra_router.main(["--prompt", "hi"]), 1)
 
+    def test_thinking_resolution_and_provider_mapping(self) -> None:
+        self.assertEqual(ra_router._resolve_thinking_mode("auto", is_parallel=True), "off")
+        self.assertEqual(
+            ra_router._resolve_thinking_mode("auto", max_tokens=512),
+            "off",
+        )
+        self.assertEqual(
+            ra_router._resolve_thinking_mode("auto", max_tokens=1024),
+            "default",
+        )
+        self.assertEqual(ra_router._resolve_thinking_mode("high", is_parallel=True), "high")
+        with self.assertRaises(ra_common.RaConfigError):
+            ra_router._resolve_thinking_mode("invalid")
+
+        # NVIDIA mappings
+        self.assertEqual(
+            ra_router._build_reasoning_params("nvidia", "m", "off"),
+            {"chat_template_kwargs": {"enable_thinking": False}},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("nvidia", "m", "low"),
+            {"chat_template_kwargs": {"enable_thinking": True, "low_effort": True}},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("nvidia", "m", "medium"),
+            {"chat_template_kwargs": {"enable_thinking": True}},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("nvidia", "m", "high"),
+            {"chat_template_kwargs": {"enable_thinking": True}},
+        )
+        self.assertEqual(ra_router._build_reasoning_params("nvidia", "m", "default"), {})
+        self.assertEqual(ra_router._build_reasoning_params("nvidia", "m", "bogus"), {})
+
+        # OpenRouter mappings
+        self.assertEqual(
+            ra_router._build_reasoning_params("openrouter", "openrouter/free", "off"),
+            {"reasoning": {"effort": "none"}},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("openrouter", "openrouter/free", "high"),
+            {"reasoning": {"effort": "high"}},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("openrouter", "openrouter/free", "bogus"),
+            {},
+        )
+
+        # Groq, Cerebras, Google, Ollama mappings + Gemini 3/4 & GPT-OSS clamp
+        self.assertEqual(
+            ra_router._build_reasoning_params("groq", "qwen/qwen3.8-27b", "off"),
+            {"reasoning_effort": "none"},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("groq", "openai/gpt-oss-120b", "off"),
+            {"reasoning_effort": "low"},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("cerebras", "gpt-oss-120b", "off"),
+            {"reasoning_effort": "low"},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("google", "gemini-3.8-flash", "off"),
+            {"reasoning_effort": "low"},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("ollama", "gpt-oss:20b", "off"),
+            {"reasoning_effort": "low"},
+        )
+        self.assertEqual(
+            ra_router._build_reasoning_params("google", "gemini-3.8-flash", "medium"),
+            {"reasoning_effort": "medium"},
+        )
+
+        # Other providers omit completely
+        self.assertEqual(ra_router._build_reasoning_params("mistral", "m", "high"), {})
+        self.assertEqual(ra_router._build_reasoning_params("cloudflare", "m", "off"), {})
+
+    def test_http_400_strips_reasoning_and_retries_once(self) -> None:
+        calls: list[dict[str, Any]] = []
+
+        async def _fake_http(
+            url: str,
+            *,
+            method: str = "GET",
+            headers: dict[str, str] | None = None,
+            json_body: dict[str, Any] | None = None,
+            timeout: float = 30.0,
+        ) -> ra_common.HttpResponse:
+            body_copy = dict(json_body or {})
+            calls.append(body_copy)
+            if "chat_template_kwargs" in body_copy:
+                return ra_common.HttpResponse(
+                    status=400,
+                    body='{"error":"unsupported"}',
+                    headers={},
+                )
+            return ra_common.HttpResponse(
+                status=200,
+                body=json.dumps(
+                    {
+                        "model": "m",
+                        "choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}],
+                    }
+                ),
+                headers={},
+            )
+
+        spec = ra_router.PROVIDERS["nvidia"]
+        with patch.object(ra_router, "http_request_async", side_effect=_fake_http):
+            res = asyncio.run(
+                ra_router.call_provider_async(
+                    spec,
+                    prompt="Reply OK",
+                    env={"NVIDIA_API_KEY": "k"},
+                    thinking="off",
+                )
+            )
+        self.assertEqual(res["text"], "OK")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("chat_template_kwargs", calls[0])
+        self.assertNotIn("chat_template_kwargs", calls[1])
+
+    def test_parallel_tasks_reasoning_max_tokens_floor(self) -> None:
+        captured: list[dict[str, Any]] = []
+
+        async def _fake_route(prompt: str, **kwargs: Any) -> dict[str, Any]:
+            captured.append(kwargs)
+            return {"provider": "nvidia", "model": "m", "text": "OK"}
+
+        with patch.object(ra_router, "route_prompt_async", side_effect=_fake_route):
+            summaries = asyncio.run(
+                ra_router.run_parallel_tasks_async(
+                    [
+                        {"id": "fast", "prompt": "hi", "max_tokens": 64},
+                        {"id": "deep", "prompt": "plan", "thinking": "high", "max_tokens": 64},
+                    ],
+                    env={"NVIDIA_API_KEY": "k"},
+                )
+            )
+        self.assertEqual(len(summaries), 2)
+        self.assertEqual(captured[0]["thinking"], "off")
+        self.assertEqual(captured[0]["max_tokens"], 64)
+        self.assertEqual(captured[1]["thinking"], "high")
+        self.assertEqual(captured[1]["max_tokens"], 256)
+
 
 if __name__ == "__main__":
     unittest.main()

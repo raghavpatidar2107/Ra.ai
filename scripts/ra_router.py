@@ -43,11 +43,62 @@ DEFAULT_MAX_PROVIDERS = 5
 DEFAULT_MAX_TOKENS = 4096
 DEFAULT_TIMEOUT = 35.0
 MAX_PARALLEL_HELPERS = 4
+MIN_REASONING_PARALLEL_TOKENS = 256
+THINKING_MODES: tuple[str, ...] = ("auto", "off", "low", "medium", "high")
+DEFAULT_THINKING_MODE = "auto"
+REASONING_PARAM_KEYS: frozenset[str] = frozenset(
+    {"chat_template_kwargs", "reasoning", "reasoning_effort"}
+)
 COOLDOWN_AUTH_SECS = 1800.0
 COOLDOWN_QUOTA_SECS = 300.0
 COOLDOWN_TRANSIENT_SECS = 120.0
 COOLDOWN_RETIRED_MODEL_SECS = 86400.0
 DEFAULT_HEALTH_PATH = REPO_ROOT / ".ra" / "provider_health.json"
+
+
+def _resolve_thinking_mode(
+    mode: str,
+    *,
+    is_parallel: bool = False,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
+) -> str:
+    """Resolve thinking mode; auto -> off for parallel tasks or max_tokens <= 512."""
+    clean = (mode or DEFAULT_THINKING_MODE).strip().lower()
+    if clean not in {"auto", "off", "low", "medium", "high", "default"}:
+        raise RaConfigError(
+            f"Invalid thinking mode '{mode}': expected one of {', '.join(THINKING_MODES)}"
+        )
+    if clean == "auto":
+        return "off" if (is_parallel or max_tokens <= 512) else "default"
+    return clean
+
+
+def _build_reasoning_params(provider: str, model: str, mode: str) -> dict[str, Any]:
+    """Map unified thinking mode to provider-specific request payload parameters."""
+    clean_mode = (mode or "default").strip().lower()
+    if clean_mode == "default":
+        return {}
+    prov = provider.strip().lower()
+    mod = model.strip().lower()
+    if prov == "nvidia":
+        if clean_mode == "off":
+            return {"chat_template_kwargs": {"enable_thinking": False}}
+        if clean_mode == "low":
+            return {"chat_template_kwargs": {"enable_thinking": True, "low_effort": True}}
+        if clean_mode in {"medium", "high"}:
+            return {"chat_template_kwargs": {"enable_thinking": True}}
+        return {}
+    effort = "none" if clean_mode == "off" else clean_mode
+    if effort not in {"none", "low", "medium", "high"}:
+        return {}
+    if prov == "openrouter":
+        return {"reasoning": {"effort": effort}}
+    if prov in {"groq", "cerebras", "google", "ollama"}:
+        forbids_disable = any(tok in mod for tok in ("gemini-3", "gemini-4", "gpt-oss"))
+        if effort == "none" and forbids_disable:
+            effort = "low"
+        return {"reasoning_effort": effort}
+    return {}
 
 SKIP_DISCOVERY_SUBSTRINGS: tuple[str, ...] = (
     "embed",
@@ -535,6 +586,8 @@ async def call_provider_async(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     timeout: float = DEFAULT_TIMEOUT,
     policy: RetryPolicy | None = None,
+    thinking: str = DEFAULT_THINKING_MODE,
+    is_parallel: bool = False,
 ) -> dict[str, Any]:
     """Send one chat completion request with retry on transient errors (0 retries on 404/410)."""
     model = _model_for(spec, env, model_override)
@@ -552,9 +605,22 @@ async def call_provider_async(
     if not spec.local_only:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    body = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    resolved_thinking = _resolve_thinking_mode(
+        thinking,
+        is_parallel=is_parallel,
+        max_tokens=max_tokens,
+    )
+    reasoning_params = _build_reasoning_params(spec.name, model, resolved_thinking)
+    body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        **reasoning_params,
+    }
+    stripped_reasoning = False
 
     async def _attempt() -> HttpResponse:
+        nonlocal stripped_reasoning
         resp = await http_request_async(
             endpoint,
             method="POST",
@@ -562,6 +628,22 @@ async def call_provider_async(
             json_body=body,
             timeout=timeout,
         )
+        if resp.status == 400 and reasoning_params and not stripped_reasoning:
+            stripped_reasoning = True
+            for rkey in REASONING_PARAM_KEYS:
+                body.pop(rkey, None)
+            LOGGER.warning(
+                "HTTP 400 with reasoning params on %s:%s; retrying once without them",
+                spec.name,
+                model,
+            )
+            resp = await http_request_async(
+                endpoint,
+                method="POST",
+                headers=headers,
+                json_body=body,
+                timeout=timeout,
+            )
         if resp.status in RETIRED_MODEL_STATUSES:
             raise RaProviderError(
                 f"{spec.name} model '{model}' retired/missing (HTTP {resp.status})",
@@ -643,6 +725,8 @@ async def _try_provider_models_async(
     timeout: float,
     health: dict[str, Any],
     health_path: Path,
+    thinking: str = DEFAULT_THINKING_MODE,
+    is_parallel: bool = False,
 ) -> tuple[dict[str, Any] | None, list[str], str, float]:
     """Try healthy models, then live /models discovery if all pinned slugs retired."""
     models = candidate_models_for_provider(spec, env, model_override=model_override, health=health)
@@ -679,6 +763,8 @@ async def _try_provider_models_async(
                 model_override=m,
                 max_tokens=max_tokens,
                 timeout=timeout,
+                thinking=thinking,
+                is_parallel=is_parallel,
             )
             if spec.name in health:
                 await clear_provider_health_async(spec.name, health_path=health_path)
@@ -714,6 +800,8 @@ async def route_prompt_async(
     timeout: float = DEFAULT_TIMEOUT,
     config_data: dict[str, Any] | None = None,
     health_path: Path = DEFAULT_HEALTH_PATH,
+    thinking: str = DEFAULT_THINKING_MODE,
+    is_parallel: bool = False,
 ) -> dict[str, Any]:
     """Try active providers by Power+Token score with model fallback and self-healing."""
     effective_env = env if env is not None else load_env_with_defaults()
@@ -740,6 +828,8 @@ async def route_prompt_async(
             timeout=timeout,
             health=health,
             health_path=health_path,
+            thinking=thinking,
+            is_parallel=is_parallel,
         )
         if res is not None:
             return res
@@ -763,6 +853,7 @@ async def run_parallel_tasks_async(
     env: dict[str, str] | None = None,
     timeout: float = DEFAULT_TIMEOUT,
     health_path: Path = DEFAULT_HEALTH_PATH,
+    thinking: str = DEFAULT_THINKING_MODE,
 ) -> list[dict[str, Any]]:
     """Run bounded (1..4) independent subtasks concurrently and return compact summaries."""
     if not tasks:
@@ -783,15 +874,26 @@ async def run_parallel_tasks_async(
         system = str(task.get("system") or "")
         if not prompt:
             return {"id": task_id, "ok": False, "summary": "empty prompt"}
+        task_thinking = str(task.get("thinking") or thinking)
+        task_max_tokens = int(task.get("max_tokens", 1024))
+        resolved_thinking = _resolve_thinking_mode(
+            task_thinking,
+            is_parallel=True,
+            max_tokens=task_max_tokens,
+        )
+        if resolved_thinking != "off" and task_max_tokens < MIN_REASONING_PARALLEL_TOKENS:
+            task_max_tokens = MIN_REASONING_PARALLEL_TOKENS
         async with sem:
             try:
                 res = await route_prompt_async(
                     prompt,
                     env=effective_env,
                     system=system,
-                    max_tokens=int(task.get("max_tokens", 1024)),
+                    max_tokens=task_max_tokens,
                     timeout=timeout,
                     health_path=health_path,
+                    thinking=resolved_thinking,
+                    is_parallel=True,
                 )
                 return {
                     "id": task_id,
@@ -878,6 +980,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", default="", help="Override model ID")
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    parser.add_argument(
+        "--thinking",
+        choices=THINKING_MODES,
+        default=DEFAULT_THINKING_MODE,
+        help="Adaptive thinking/reasoning mode (auto|off|low|medium|high)",
+    )
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
     parser.add_argument("--list-providers", action="store_true", help="List all 10 providers")
     parser.add_argument("--probe", default="", help="Probe a provider for fastest working model")
@@ -970,6 +1078,7 @@ async def _async_main(argv: list[str] | None = None) -> int:
             max_workers=args.max_workers,
             env=env,
             timeout=args.timeout,
+            thinking=args.thinking,
         )
         print(json.dumps({"results": summaries}, indent=2, ensure_ascii=False))
         return 0 if all(r["ok"] for r in summaries) else 1
@@ -997,6 +1106,7 @@ async def _async_main(argv: list[str] | None = None) -> int:
                 max_tokens=args.max_tokens,
                 timeout=args.timeout,
                 config_data=cfg,
+                thinking=args.thinking,
             )
             results.append(res)
     except (RaProviderError, RaTimeoutError, RaConfigError) as exc:
