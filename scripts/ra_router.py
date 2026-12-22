@@ -759,7 +759,8 @@ async def _async_main(argv: list[str] | None = None) -> int:
         else:
             for row in rows:
                 state = "active" if row["configured"] else "optional"
-                cd = f"cd:{row['cooldown_s']}s" if row["cooldown_s"] > 0 else "healthy"
+                cd_val = int(str(row["cooldown_s"]))
+                cd = f"cd:{cd_val}s" if cd_val > 0 else "healthy"
                 print(
                     f"{row['name']:<12} {state:<9} {row['power_token_score']:>5.1f} "
                     f"(P:{row['power_score']} T:{row['token_score']}) "

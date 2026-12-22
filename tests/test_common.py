@@ -197,6 +197,19 @@ class TestCommon(unittest.TestCase):
                 )
                 self.assertEqual(val, 7)
 
+                handoff = Path(tmp) / "handoff.json"
+                self.assertEqual(asyncio.run(ra_common.read_handoff_async(handoff)), {})
+                saved = asyncio.run(
+                    ra_common.write_handoff_async({"stage": "BUILD"}, handoff)
+                )
+                self.assertIn("updated_at", saved)
+                self.assertEqual(
+                    asyncio.run(ra_common.read_handoff_async(handoff))["stage"],
+                    "BUILD",
+                )
+                handoff.write_text("{bad", encoding="utf-8")
+                self.assertEqual(asyncio.run(ra_common.read_handoff_async(handoff)), {})
+
                 self.assertGreaterEqual(ra_common.detect_host_ram_gib(), 0.0)
         finally:
             server.shutdown()
