@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.0",
+  "schema_version": "1.0",
   "modules": {
     "data": {
       "description": "CPU-friendly local analytical SQL engine for CSV, JSON, and Parquet.",
@@ -68,10 +68,10 @@
       "description": "Authorized-only static inspection and secret-scanning helpers.",
       "keywords": ["security", "audit", "static", "secret", "authorized", "vulnerability"],
       "install_type": "builtin",
-      "package": "tests/test_secret_scan.py",
+      "package": "tests/test_secret_and_brand_scan.py",
       "license": "MIT",
       "requires_gpu": false,
-      "verify_cmd": "python3 -m unittest tests/test_secret_scan.py"
+      "verify_cmd": "python3 -m unittest tests/test_secret_and_brand_scan.py"
     },
     "re-toolkit": {
       "description": "Authorized-targets-only binary/APK analysis toolkit checker (radare2/rizin, jadx, headless ghidra notes).",

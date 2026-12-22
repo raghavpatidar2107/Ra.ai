@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ra.ai v2.0 async multi-provider free-tier router with failover and probing."""
+"""Ra.ai async 10-provider Power+Token failover router with cooldown and bounded parallelism."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,17 +30,26 @@ from ra_common import (
     read_json_async,
     read_text_async,
     retry_async,
+    write_json_atomic_async,
 )
 
 LOGGER = get_logger("ra.router")
 RETRYABLE_STATUSES: frozenset[int] = frozenset({408, 429, 500, 502, 503, 504})
+AUTH_STATUSES: frozenset[int] = frozenset({401, 403})
+QUOTA_STATUSES: frozenset[int] = frozenset({402, 429})
+
 DEFAULT_MAX_PROVIDERS = 5
 DEFAULT_MAX_TOKENS = 4096
+MAX_PARALLEL_HELPERS = 4
+COOLDOWN_AUTH_SECS = 1800.0
+COOLDOWN_QUOTA_SECS = 300.0
+COOLDOWN_TRANSIENT_SECS = 120.0
+DEFAULT_HEALTH_PATH = REPO_ROOT / ".ra" / "provider_health.json"
 
 
 @dataclass(frozen=True, slots=True)
 class ProviderSpec:
-    """Metadata and defaults for an OpenAI-compatible LLM provider."""
+    """Metadata, Power+Token scores, and defaults for an OpenAI-compatible provider."""
 
     name: str
     env_key: str
@@ -47,39 +57,61 @@ class ProviderSpec:
     default_model: str
     fallback_models: tuple[str, ...]
     signup_url: str
+    power_score: int
+    token_score: int
     requires_free_suffix: bool = False
     extra_env_key: str = ""
     local_only: bool = False
     notes: str = ""
 
+    @property
+    def power_token_score(self) -> float:
+        """Composite score balancing model power (55%) and free token volume (45%)."""
+        return round(0.55 * self.power_score + 0.45 * self.token_score, 1)
+
 
 def select_ollama_model_for_ram(ram_gib: float) -> str:
-    """Auto-select a sensible local Ollama model based on host RAM."""
+    """Auto-select a local Ollama model based on detected host RAM."""
     if ram_gib <= 8.0:
-        return "qwen3:8b"
+        return "lfm3:1.7b"
     if ram_gib <= 16.0:
         return "gpt-oss:20b"
     return "qwen3-coder:30b"
 
 
 PROVIDERS: dict[str, ProviderSpec] = {
+    "cerebras": ProviderSpec(
+        name="cerebras",
+        env_key="CEREBRAS_API_KEY",
+        endpoint="https://api.cerebras.ai/v1/chat/completions",
+        default_model="gpt-oss-120b",
+        fallback_models=("qwen-3.8-27b",),
+        signup_url="https://cloud.cerebras.ai/",
+        power_score=88,
+        token_score=95,
+        notes="Up to 1M tokens/day free tier on gpt-oss-120b at ultra-high throughput.",
+    ),
     "nvidia": ProviderSpec(
         name="nvidia",
         env_key="NVIDIA_API_KEY",
         endpoint="https://integrate.api.nvidia.com/v1/chat/completions",
         default_model="qwen/qwen4-35b-a3b",
-        fallback_models=("qwen/qwen3.5-coder-32b-instruct",),
+        fallback_models=("meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-r1"),
         signup_url="https://build.nvidia.com/settings/api-keys",
-        notes="No-card free tier; skip degraded nemotron-3-ultra-550b-a55b.",
+        power_score=92,
+        token_score=88,
+        notes="40 RPM developer free tier; skip degraded nemotron-3-ultra-550b-a55b.",
     ),
     "google": ProviderSpec(
         name="google",
         env_key="GEMINI_API_KEY",
         endpoint="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         default_model="gemini-helium",
-        fallback_models=("gemini-3.5-flash-lite", "gemini-3.8-flash"),
+        fallback_models=("gemini-3.8-flash", "gemini-3.5-flash-lite"),
         signup_url="https://aistudio.google.com/apikey",
-        notes="No-card free tier via Google AI Studio OpenAI-compatible endpoint.",
+        power_score=94,
+        token_score=84,
+        notes="Frontier multimodal reasoning with generous per-project free tier.",
     ),
     "groq": ProviderSpec(
         name="groq",
@@ -88,7 +120,20 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="openai/gpt-oss-120b",
         fallback_models=("qwen/qwen3.8-27b", "openai/gpt-oss-20b"),
         signup_url="https://console.groq.com/keys",
-        notes="No-card free tier; replaces retired llama-3.3-70b-versatile.",
+        power_score=89,
+        token_score=72,
+        notes="10 RPM / 100 RPD / 200K TPD free tier.",
+    ),
+    "mistral": ProviderSpec(
+        name="mistral",
+        env_key="MISTRAL_API_KEY",
+        endpoint="https://api.mistral.ai/v1/chat/completions",
+        default_model="devstral-small-latest",
+        fallback_models=("mistral-small-latest",),
+        signup_url="https://console.mistral.ai/api-keys",
+        power_score=82,
+        token_score=76,
+        notes="Strong free coding API on La Plateforme.",
     ),
     "openrouter": ProviderSpec(
         name="openrouter",
@@ -97,8 +142,21 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="meta-llama/llama-3.3-70b-instruct:free",
         fallback_models=("qwen/qwen3-coder:free", "google/gemini-2.0-flash-exp:free"),
         signup_url="https://openrouter.ai/keys",
+        power_score=84,
+        token_score=65,
         requires_free_suffix=True,
-        notes=":free suffix strictly enforced to prevent paid charges.",
+        notes="20 RPM / 50 RPD; ':free' suffix strictly enforced.",
+    ),
+    "sambanova": ProviderSpec(
+        name="sambanova",
+        env_key="SAMBANOVA_API_KEY",
+        endpoint="https://api.sambanova.ai/v1/chat/completions",
+        default_model="gpt-oss-120b",
+        fallback_models=("gemma-4-31b",),
+        signup_url="https://cloud.sambanova.ai/apis",
+        power_score=88,
+        token_score=54,
+        notes="20 RPM / 20 RPD / 200K TPD free tier.",
     ),
     "cloudflare": ProviderSpec(
         name="cloudflare",
@@ -107,8 +165,10 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="@cf/meta/llama-3.1-8b-instruct",
         fallback_models=("@cf/qwen/qwen2.5-coder-32b-instruct",),
         signup_url="https://dash.cloudflare.com/",
+        power_score=72,
+        token_score=70,
         extra_env_key="CLOUDFLARE_ACCOUNT_ID",
-        notes="Workers AI OpenAI-compatible free daily neurons tier.",
+        notes="10,000 Neurons/day free Workers AI quota.",
     ),
     "zai": ProviderSpec(
         name="zai",
@@ -117,39 +177,38 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="glm-4.5-flash",
         fallback_models=(),
         signup_url="https://open.bigmodel.cn/",
-        notes="Z.ai OpenAI-compatible free flash tier.",
-    ),
-    "vaaya": ProviderSpec(
-        name="vaaya",
-        env_key="VAAYA_API_KEY",
-        endpoint="https://api.vaaya.ai/v1/chat/completions",
-        default_model="vaaya-default",
-        fallback_models=(),
-        signup_url="https://vaaya.ai/",
-        notes="Vaaya OpenAI-compatible endpoint.",
+        power_score=74,
+        token_score=64,
+        notes="Optional OpenAI-compatible backup slot.",
     ),
     "ollama": ProviderSpec(
         name="ollama",
         env_key="OLLAMA_HOST",
         endpoint="http://127.0.0.1:11434/v1/chat/completions",
-        default_model="qwen3:8b",
-        fallback_models=("lfm3:1.7b", "gpt-oss:20b", "qwen3-coder:30b"),
+        default_model="gpt-oss:20b",
+        fallback_models=("lfm3:1.7b", "qwen3-coder:30b"),
         signup_url="https://ollama.com/download",
+        power_score=70,
+        token_score=100,
         local_only=True,
-        notes="Optional local offline engine; auto-skipped when unreachable.",
+        notes="Local offline fallback; auto-skipped when unreachable.",
     ),
 }
 
-DEFAULT_ORDER: tuple[str, ...] = (
-    "nvidia",
-    "google",
-    "groq",
-    "openrouter",
-    "cloudflare",
-    "zai",
-    "vaaya",
-    "ollama",
-)
+
+def ranked_provider_names(*, include_local: bool = True) -> list[str]:
+    """Return provider names sorted by Power+Token score (cloud first, Ollama last)."""
+    cloud = sorted(
+        (p for p in PROVIDERS.values() if not p.local_only),
+        key=lambda spec: (-spec.power_token_score, spec.name),
+    )
+    names = [p.name for p in cloud]
+    if include_local and "ollama" in PROVIDERS:
+        names.append("ollama")
+    return names
+
+
+DEFAULT_ORDER: tuple[str, ...] = tuple(ranked_provider_names(include_local=True))
 
 
 def _endpoint_for(spec: ProviderSpec, env: dict[str, str]) -> str:
@@ -190,6 +249,86 @@ def _is_provider_configured(spec: ProviderSpec, env: dict[str, str]) -> bool:
     return not (spec.extra_env_key and not env.get(spec.extra_env_key, "").strip())
 
 
+def _parse_retry_after(headers: dict[str, str]) -> float | None:
+    raw = headers.get("retry-after", "").strip()
+    if not raw:
+        return None
+    try:
+        val = float(raw)
+    except ValueError:
+        return None
+    return max(0.0, min(val, 3600.0))
+
+
+def classify_failure(exc: BaseException) -> tuple[str, float]:
+    """Classify a provider error into (category, cooldown_seconds)."""
+    if isinstance(exc, RaProviderError):
+        if exc.status_code in AUTH_STATUSES or exc.category == "auth_error":
+            return "auth_error", COOLDOWN_AUTH_SECS
+        if exc.status_code in QUOTA_STATUSES or exc.category == "quota_exhausted":
+            delay = exc.retry_after if exc.retry_after is not None else COOLDOWN_QUOTA_SECS
+            return "quota_exhausted", delay
+        return exc.category or "transient", COOLDOWN_TRANSIENT_SECS
+    if isinstance(exc, RaTimeoutError):
+        return "timeout", COOLDOWN_TRANSIENT_SECS
+    return "transient", COOLDOWN_TRANSIENT_SECS
+
+
+async def load_health_async(health_path: Path = DEFAULT_HEALTH_PATH) -> dict[str, Any]:
+    """Load persistent provider cooldown health map."""
+    if not health_path.is_file():
+        return {}
+    try:
+        data = await read_json_async(health_path)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def record_cooldown_async(
+    provider_name: str,
+    *,
+    category: str,
+    cooldown_seconds: float,
+    reason: str,
+    health_path: Path = DEFAULT_HEALTH_PATH,
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    """Atomically record a provider cooldown into .ra/provider_health.json."""
+    now = now_ts if now_ts is not None else time.time()
+    health = await load_health_async(health_path)
+    health[provider_name] = {
+        "category": category,
+        "cooldown_until": round(now + max(0.0, cooldown_seconds), 2),
+        "reason": ra_common.redact_secrets(reason)[:160],
+    }
+    await write_json_atomic_async(health_path, health)
+    return health
+
+
+async def clear_provider_health_async(
+    provider_name: str | None = None,
+    *,
+    health_path: Path = DEFAULT_HEALTH_PATH,
+) -> None:
+    """Clear cooldown state for one provider or reset the entire health file."""
+    if provider_name is None:
+        await write_json_atomic_async(health_path, {})
+        return
+    health = await load_health_async(health_path)
+    if provider_name in health:
+        health.pop(provider_name, None)
+        await write_json_atomic_async(health_path, health)
+
+
+def _cooldown_remaining(health: dict[str, Any], name: str, now_ts: float) -> float:
+    entry = health.get(name)
+    if not isinstance(entry, dict):
+        return 0.0
+    until = float(entry.get("cooldown_until", 0.0) or 0.0)
+    return max(0.0, until - now_ts)
+
+
 def _load_provider_config(
     env: dict[str, str],
     config_data: dict[str, Any] | None = None,
@@ -198,10 +337,10 @@ def _load_provider_config(
     order_raw = env.get("RA_PROVIDER_ORDER", "").strip()
     if order_raw:
         order = [p.strip().lower() for p in order_raw.split(",") if p.strip()]
-    elif isinstance(cfg.get("provider_order"), list):
+    elif isinstance(cfg.get("provider_order"), list) and cfg["provider_order"]:
         order = [str(p).strip().lower() for p in cfg["provider_order"] if str(p).strip()]
     else:
-        order = list(DEFAULT_ORDER)
+        order = ranked_provider_names(include_local=True)
 
     max_raw = env.get("RA_MAX_PROVIDERS", "").strip()
     if max_raw.isdigit() and int(max_raw) > 0:
@@ -215,6 +354,9 @@ def _load_provider_config(
     for name in order:
         if name in PROVIDERS and name not in dedup:
             dedup.append(name)
+    for name in ranked_provider_names(include_local=True):
+        if name not in dedup:
+            dedup.append(name)
     return dedup, max_providers
 
 
@@ -223,20 +365,33 @@ def resolve_candidate_providers(
     *,
     requested: str | None = None,
     config_data: dict[str, Any] | None = None,
+    health: dict[str, Any] | None = None,
+    now_ts: float | None = None,
 ) -> list[str]:
-    """Return ordered list of providers to try, enforcing RA_MAX_PROVIDERS."""
+    """Return ordered active providers capped at RA_MAX_PROVIDERS, skipping cooled-down keys."""
     if requested:
         req = requested.strip().lower()
         if req not in PROVIDERS:
             raise RaConfigError(f"Unknown provider '{req}'")
         return [req]
+
     order, max_providers = _load_provider_config(env, config_data)
     configured = [
         name
         for name in order
         if _is_provider_configured(PROVIDERS[name], env) and not PROVIDERS[name].local_only
-    ]
-    return configured[:max_providers]
+    ][:max_providers]
+
+    if not health or not configured:
+        return configured
+
+    now = now_ts if now_ts is not None else time.time()
+    healthy = [n for n in configured if _cooldown_remaining(health, n, now) <= 0.0]
+    cooling = sorted(
+        (n for n in configured if _cooldown_remaining(health, n, now) > 0.0),
+        key=lambda n: _cooldown_remaining(health, n, now),
+    )
+    return [*healthy, *cooling]
 
 
 def extract_completion_text(payload: dict[str, Any]) -> tuple[str, bool]:
@@ -263,9 +418,7 @@ def extract_completion_text(payload: dict[str, Any]) -> tuple[str, bool]:
 def _is_retryable_exc(exc: BaseException) -> bool:
     if isinstance(exc, RaTimeoutError):
         return True
-    if isinstance(exc, RaProviderError):
-        return exc.retryable
-    return False
+    return isinstance(exc, RaProviderError) and exc.retryable
 
 
 async def call_provider_async(
@@ -279,7 +432,7 @@ async def call_provider_async(
     timeout: float = 45.0,
     policy: RetryPolicy | None = None,
 ) -> dict[str, Any]:
-    """Send one chat completion request to a provider with retry on transient errors."""
+    """Send one chat completion request with retry on transient errors."""
     model = _model_for(spec, env, model_override)
     endpoint = _endpoint_for(spec, env)
     api_key = env.get(spec.env_key, "").strip()
@@ -295,11 +448,7 @@ async def call_provider_async(
     if not spec.local_only:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    body = {
-        "model": model,
-        "messages": messages,
-        "max_tokens": max_tokens,
-    }
+    body = {"model": model, "messages": messages, "max_tokens": max_tokens}
 
     async def _attempt() -> HttpResponse:
         resp = await http_request_async(
@@ -309,17 +458,35 @@ async def call_provider_async(
             json_body=body,
             timeout=timeout,
         )
+        if resp.status in AUTH_STATUSES:
+            raise RaProviderError(
+                f"{spec.name} HTTP {resp.status}",
+                status_code=resp.status,
+                retryable=False,
+                category="auth_error",
+            )
+        if resp.status in QUOTA_STATUSES:
+            retry_after = _parse_retry_after(resp.headers)
+            raise RaProviderError(
+                f"{spec.name} HTTP {resp.status}",
+                status_code=resp.status,
+                retryable=resp.status == 429,
+                category="quota_exhausted",
+                retry_after=retry_after,
+            )
         if resp.status in RETRYABLE_STATUSES:
             raise RaProviderError(
                 f"{spec.name} HTTP {resp.status}",
                 status_code=resp.status,
                 retryable=True,
+                category="transient",
             )
         if "DEGRADED" in resp.body.upper() and resp.status >= 400:
             raise RaProviderError(
                 f"{spec.name} DEGRADED ({resp.status})",
                 status_code=resp.status,
                 retryable=True,
+                category="transient",
             )
         return resp
 
@@ -333,6 +500,7 @@ async def call_provider_async(
             f"{spec.name} returned HTTP {resp.status}",
             status_code=resp.status,
             retryable=False,
+            category="transient",
         )
     try:
         payload = json.loads(resp.body)
@@ -363,13 +531,16 @@ async def route_prompt_async(
     max_tokens: int = DEFAULT_MAX_TOKENS,
     timeout: float = 45.0,
     config_data: dict[str, Any] | None = None,
+    health_path: Path = DEFAULT_HEALTH_PATH,
 ) -> dict[str, Any]:
-    """Try configured providers in priority order until one returns non-empty output."""
+    """Try active providers by Power+Token score with cooldown failover."""
     effective_env = env if env is not None else load_env_with_defaults()
+    health = await load_health_async(health_path)
     candidates = resolve_candidate_providers(
         effective_env,
         requested=provider,
         config_data=config_data,
+        health=health,
     )
     if not candidates:
         raise RaProviderError("No configured providers available. Run scripts/ra_setup.py.")
@@ -387,13 +558,77 @@ async def route_prompt_async(
                 max_tokens=max_tokens,
                 timeout=timeout,
             )
+            if name in health:
+                await clear_provider_health_async(name, health_path=health_path)
             return result
         except (RaProviderError, RaTimeoutError, RaConfigError) as exc:
-            msg = ra_common.redact_secrets(f"{name}: {exc}")
+            category, cooldown_s = classify_failure(exc)
+            await record_cooldown_async(
+                name,
+                category=category,
+                cooldown_seconds=cooldown_s,
+                reason=str(exc),
+                health_path=health_path,
+            )
+            msg = ra_common.redact_secrets(f"{name} ({category}): {exc}")
             errors.append(msg)
             LOGGER.warning("provider failover: %s", msg)
 
     raise RaProviderError("All providers failed: " + "; ".join(errors))
+
+
+async def run_parallel_tasks_async(
+    tasks: list[dict[str, Any]],
+    *,
+    max_workers: int = MAX_PARALLEL_HELPERS,
+    env: dict[str, str] | None = None,
+    timeout: float = 45.0,
+    health_path: Path = DEFAULT_HEALTH_PATH,
+) -> list[dict[str, Any]]:
+    """Run bounded (1..4) independent subtasks concurrently and return compact summaries."""
+    if not tasks:
+        return []
+    bounded = max(1, min(int(max_workers), MAX_PARALLEL_HELPERS))
+    if len(tasks) > MAX_PARALLEL_HELPERS:
+        LOGGER.warning(
+            "parallel helper count %d exceeds cap %d; running bounded batches",
+            len(tasks),
+            MAX_PARALLEL_HELPERS,
+        )
+    sem = asyncio.Semaphore(bounded)
+    effective_env = env if env is not None else load_env_with_defaults()
+
+    async def _worker(idx: int, task: dict[str, Any]) -> dict[str, Any]:
+        task_id = str(task.get("id") or f"task-{idx + 1}")
+        prompt = str(task.get("prompt") or "").strip()
+        system = str(task.get("system") or "")
+        if not prompt:
+            return {"id": task_id, "ok": False, "summary": "empty prompt"}
+        async with sem:
+            try:
+                res = await route_prompt_async(
+                    prompt,
+                    env=effective_env,
+                    system=system,
+                    max_tokens=int(task.get("max_tokens", 1024)),
+                    timeout=timeout,
+                    health_path=health_path,
+                )
+                return {
+                    "id": task_id,
+                    "ok": True,
+                    "provider": res["provider"],
+                    "model": res["model"],
+                    "summary": str(res["text"])[:400],
+                }
+            except (RaProviderError, RaTimeoutError, RaConfigError) as exc:
+                return {
+                    "id": task_id,
+                    "ok": False,
+                    "summary": ra_common.redact_secrets(str(exc))[:200],
+                }
+
+    return list(await asyncio.gather(*(_worker(i, t) for i, t in enumerate(tasks))))
 
 
 async def probe_provider_async(
@@ -455,7 +690,7 @@ def chunk_lines(text: str, lines_per_chunk: int) -> list[str]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Ra.ai v2.0 async free-tier LLM router")
+    parser = argparse.ArgumentParser(description="Ra.ai async Power+Token free-tier LLM router")
     parser.add_argument("--prompt", default="", help="Prompt text to send")
     parser.add_argument("--system", default="", help="Optional system instruction")
     parser.add_argument("--file", default="", help="Read prompt content from a file")
@@ -465,8 +700,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     parser.add_argument("--timeout", type=float, default=45.0)
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
-    parser.add_argument("--list-providers", action="store_true", help="List known providers")
+    parser.add_argument("--list-providers", action="store_true", help="List all 10 providers")
     parser.add_argument("--probe", default="", help="Probe a provider for fastest working model")
+    parser.add_argument("--reset-health", action="store_true", help="Clear provider cooldown state")
+    parser.add_argument("--parallel-tasks", default="", help="JSON file of bounded parallel tasks")
+    parser.add_argument("--max-workers", type=int, default=MAX_PARALLEL_HELPERS)
     return parser
 
 
@@ -486,28 +724,47 @@ async def _async_main(argv: list[str] | None = None) -> int:
     env = load_env_with_defaults()
     cfg = await _load_config_json()
 
+    if args.reset_health:
+        await clear_provider_health_async()
+        print("Cleared provider cooldown health state.")
+        return 0
+
     if args.list_providers:
-        rows = [
-            {
-                "name": p.name,
-                "env_key": p.env_key,
-                "default_model": (
-                    select_ollama_model_for_ram(detect_host_ram_gib())
-                    if p.name == "ollama"
-                    else p.default_model
-                ),
-                "configured": _is_provider_configured(p, env),
-                "local_only": p.local_only,
-                "signup_url": p.signup_url,
-            }
-            for p in PROVIDERS.values()
-        ]
+        health = await load_health_async()
+        now = time.time()
+        rows = []
+        for name in ranked_provider_names(include_local=True):
+            p = PROVIDERS[name]
+            rem = int(_cooldown_remaining(health, name, now))
+            rows.append(
+                {
+                    "name": p.name,
+                    "env_key": p.env_key,
+                    "default_model": (
+                        select_ollama_model_for_ram(detect_host_ram_gib())
+                        if p.name == "ollama"
+                        else p.default_model
+                    ),
+                    "power_score": p.power_score,
+                    "token_score": p.token_score,
+                    "power_token_score": p.power_token_score,
+                    "configured": _is_provider_configured(p, env),
+                    "local_only": p.local_only,
+                    "cooldown_s": rem,
+                    "signup_url": p.signup_url,
+                }
+            )
         if args.as_json:
             print(json.dumps(rows, indent=2))
         else:
             for row in rows:
-                state = "configured" if row["configured"] else "missing"
-                print(f"{row['name']:<12} {state:<11} {row['default_model']}  ({row['env_key']})")
+                state = "active" if row["configured"] else "optional"
+                cd = f"cd:{row['cooldown_s']}s" if row["cooldown_s"] > 0 else "healthy"
+                print(
+                    f"{row['name']:<12} {state:<9} {row['power_token_score']:>5.1f} "
+                    f"(P:{row['power_score']} T:{row['token_score']}) "
+                    f"{cd:<10} {row['default_model']}"
+                )
         return 0
 
     if args.probe:
@@ -522,6 +779,20 @@ async def _async_main(argv: list[str] | None = None) -> int:
             return 1
         print(json.dumps(probe_res, indent=2))
         return 0 if probe_res["ok"] else 1
+
+    if args.parallel_tasks:
+        raw_tasks = await read_json_async(Path(args.parallel_tasks))
+        if not isinstance(raw_tasks, list):
+            print("ERROR: --parallel-tasks JSON must be a list", file=sys.stderr)
+            return 1
+        summaries = await run_parallel_tasks_async(
+            raw_tasks,
+            max_workers=args.max_workers,
+            env=env,
+            timeout=args.timeout,
+        )
+        print(json.dumps({"results": summaries}, indent=2, ensure_ascii=False))
+        return 0 if all(r["ok"] for r in summaries) else 1
 
     prompt_text = args.prompt
     if args.file:

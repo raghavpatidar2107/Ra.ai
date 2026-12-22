@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ra.ai v2.0 zero-friction automated onboarding & API setup wizard."""
+"""Ra.ai zero-friction automated onboarding & 10-provider Power+Token setup wizard."""
 
 from __future__ import annotations
 
@@ -34,39 +34,39 @@ DEFAULT_MAX_APIS = 5
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 OPTIONAL_CLIS: tuple[str, ...] = ("uv", "claude", "codex", "opencode", "fcc-server")
 
-FREE_CATALOG: tuple[str, ...] = (
-    "nvidia",
-    "google",
-    "groq",
-    "openrouter",
-    "cloudflare",
-    "zai",
-    "vaaya",
-)
+CLOUD_CATALOG: tuple[str, ...] = tuple(ra_router.ranked_provider_names(include_local=False))
 
 
 def print_noninteractive_box(out: Callable[[str], None] = print) -> None:
     """Print concise guidance for non-interactive AI agent / cloud shells."""
     out("+----------------------------------------------------------------------+")
-    out("| Ra.ai v2.0 core setup complete (non-interactive shell detected).     |")
+    out("| Ra.ai core setup complete (non-interactive shell detected).          |")
     out("| Local terminal wizard: python3 scripts/ra_setup.py                   |")
     out("| Cloud/Web: Antigravity -> Settings -> Environment -> Network Secrets |")
-    out("| Keys: NVIDIA_API_KEY | GEMINI_API_KEY | GROQ_API_KEY | OPENROUTER_*  |")
+    out("| Top keys: CEREBRAS | NVIDIA | GEMINI | GROQ | MISTRAL | OPENROUTER   |")
     out("+----------------------------------------------------------------------+")
 
 
 def detect_configured_providers(env: dict[str, str]) -> list[str]:
-    """Return all non-local providers currently configured in env."""
+    """Return configured cloud providers ranked by descending Power+Token score."""
     found: list[str] = []
-    for name in FREE_CATALOG:
+    for name in CLOUD_CATALOG:
         spec = ra_router.PROVIDERS[name]
         if ra_router._is_provider_configured(spec, env):
             found.append(name)
     return found
 
 
+def rank_by_power_token(providers: list[str]) -> list[str]:
+    """Sort a subset of provider names by descending composite Power+Token score."""
+    return sorted(
+        providers,
+        key=lambda n: (-ra_router.PROVIDERS[n].power_token_score, n),
+    )
+
+
 async def fetch_live_free_catalog_async(timeout: float = 5.0) -> list[dict[str, Any]]:
-    """Run read-only reachability checks across free catalog & OpenRouter :free count."""
+    """Run read-only reachability check for OpenRouter :free & return ranked catalog."""
     openrouter_free_count = 0
     try:
         resp = await http_request_async(OPENROUTER_MODELS_URL, method="GET", timeout=timeout)
@@ -80,12 +80,15 @@ async def fetch_live_free_catalog_async(timeout: float = 5.0) -> list[dict[str, 
         openrouter_free_count = 0
 
     rows: list[dict[str, Any]] = []
-    for name in FREE_CATALOG:
+    for name in CLOUD_CATALOG:
         spec = ra_router.PROVIDERS[name]
         row: dict[str, Any] = {
             "name": name,
             "env_key": spec.env_key,
             "default_model": spec.default_model,
+            "power_score": spec.power_score,
+            "token_score": spec.token_score,
+            "power_token_score": spec.power_token_score,
             "signup_url": spec.signup_url,
             "notes": spec.notes,
         }
@@ -117,7 +120,7 @@ def parse_provider_selection(raw: str, allowed: list[str], limit: int) -> list[s
 def parse_priority_order(raw: str, providers: list[str]) -> list[str]:
     """Reorder providers according to comma-separated input, preserving missing items."""
     if not raw.strip():
-        return list(providers)
+        return rank_by_power_token(providers)
     chosen = parse_provider_selection(raw, providers, len(providers))
     for p in providers:
         if p not in chosen:
@@ -143,7 +146,7 @@ async def run_setup_wizard_async(
     open_browser_fn: Callable[[str], bool] = webbrowser.open,
     probe_fn: Callable[[str, dict[str, str]], Any] | None = None,
 ) -> dict[str, Any]:
-    """Run the Ra.ai v2.0 setup flow cleanly across interactive and headless shells."""
+    """Run the Ra.ai setup wizard across interactive and non-interactive shells."""
     target_env = env_file if env_file is not None else root / ".env"
     if non_interactive or not (sys.stdin.isatty() and sys.stdout.isatty()):
         print_noninteractive_box(output_fn)
@@ -154,7 +157,7 @@ async def run_setup_wizard_async(
     merged_env = dict(file_env)
     merged_env.update(os.environ)
 
-    output_fn("=== Ra.ai v2.0 Setup Wizard ===")
+    output_fn("=== Ra.ai Setup Wizard ===")
     output_fn("SECURITY: Never paste API keys into an AI chat window.")
     output_fn("Keys entered here use masked input and save to .env (chmod 600).")
 
@@ -164,13 +167,19 @@ async def run_setup_wizard_async(
     probe_results: list[dict[str, Any]] = []
 
     if len(existing) == max_apis:
-        output_fn(f"Detected {len(existing)}/{max_apis} active providers: {', '.join(existing)}")
-        raw_order = input_fn("Priority order (comma-separated, blank keeps current): ")
+        output_fn(
+            f"Detected {len(existing)}/{max_apis} active providers (ranked): "
+            f"{', '.join(existing)}"
+        )
+        raw_order = input_fn("Priority order (blank uses optimal Power+Token ranking): ")
         order = parse_priority_order(raw_order, existing)
         updates["RA_PROVIDER_ORDER"] = ",".join(order)
         updates["RA_MAX_PROVIDERS"] = str(max_apis)
     elif len(existing) > max_apis:
-        output_fn(f"Detected {len(existing)} providers (max={max_apis}): {', '.join(existing)}")
+        output_fn(
+            f"Detected {len(existing)} providers (max={max_apis}, ranked): "
+            f"{', '.join(existing)}"
+        )
         raw_pick = input_fn(f"Select up to {max_apis} providers in priority order: ")
         selected = parse_provider_selection(raw_pick, existing, max_apis) or existing[:max_apis]
         updates["RA_PROVIDER_ORDER"] = ",".join(selected)
@@ -179,25 +188,25 @@ async def run_setup_wizard_async(
         remaining = max_apis - len(existing)
         output_fn(
             f"Connected: {', '.join(existing) if existing else 'none'} "
-            f"({len(existing)}/{max_apis} slots used, {remaining} remaining)."
+            f"({len(existing)}/{max_apis} active slots, {remaining} remaining)."
         )
         want_add = input_fn("Add free provider API key(s) now? [y/N]: ").strip().lower()
         if want_add not in {"y", "yes"}:
             output_fn(
-                "Skipping API keys. Note: you miss free multi-provider offload & failover."
+                "Skipping API keys. Note: you miss free cloud offload & automatic failover."
             )
             output_fn(
-                "Core local tools (ra_context, ra_memory, ra_module) and IDE model still work."
+                "Core tools (ra_context, ra_memory, ra_module) and IDE model/Ollama still work."
             )
             updates["RA_MAX_PROVIDERS"] = str(max_apis)
         else:
             mode = input_fn(
-                "Choose mode: (1) Manual fast add  (2) Live best free API finder [1/2]: "
+                "Choose mode: (1) Manual fast add  (2) Live free API finder [1/2]: "
             ).strip()
-            available = [name for name in FREE_CATALOG if name not in existing]
+            available = [name for name in CLOUD_CATALOG if name not in existing]
             if mode == "2":
                 catalog = await fetch_live_free_catalog_async()
-                output_fn("Verified free-tier catalog:")
+                output_fn("Verified free cloud catalog (ranked by Power+Token score):")
                 for idx, row in enumerate(catalog, start=1):
                     extra = (
                         f" | {row['live_free_models']} :free models"
@@ -205,8 +214,8 @@ async def run_setup_wizard_async(
                         else ""
                     )
                     output_fn(
-                        f"  {idx}. {row['name']} ({row['default_model']}) "
-                        f"- {row['signup_url']}{extra}"
+                        f"  {idx}. {row['name']} [{row['power_token_score']}] "
+                        f"({row['default_model']}) - {row['signup_url']}{extra}"
                     )
                 open_ans = input_fn("Open signup URLs in browser? [y/N]: ").strip().lower()
                 if open_ans in {"y", "yes"}:
@@ -242,7 +251,7 @@ async def run_setup_wizard_async(
                 else:
                     output_fn(f"  [WARN] {name} probe failed; key saved for later retry.")
 
-            final_list = [*existing, *added][:max_apis]
+            final_list = rank_by_power_token([*existing, *added])[:max_apis]
             if final_list:
                 updates["RA_PROVIDER_ORDER"] = ",".join(final_list)
             updates["RA_MAX_PROVIDERS"] = str(max_apis)
@@ -262,8 +271,8 @@ async def run_setup_wizard_async(
     sync_res = await ra_sync_ides.sync_ides_async(root)
     doc_res = await ra_doctor.run_doctor_async(root, env=merged_env)
     output_fn(
-        f"Sync: {sync_res['agents_synced']} agents, {sync_res['skills_synced']} skills "
-        f"(~{sync_res['estimated_tokens']}/{sync_res['token_budget']} tokens) | "
+        f"Sync: 4 IDEs ({sync_res['agents_synced']} agents, {sync_res['skills_synced']} skills, "
+        f"~{sync_res['estimated_tokens']}/{sync_res['token_budget']} tokens) | "
         f"Doctor: {'PASS' if doc_res['ok'] else 'FAIL'}"
     )
     return {
@@ -278,7 +287,7 @@ async def run_setup_wizard_async(
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Ra.ai v2.0 onboarding & API wizard")
+    parser = argparse.ArgumentParser(description="Ra.ai onboarding & API setup wizard")
     parser.add_argument("--root", default=str(REPO_ROOT))
     parser.add_argument("--env-file", default="", help="Override target .env path")
     parser.add_argument("--max-apis", type=int, default=DEFAULT_MAX_APIS)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ra.ai v2.0 shared stdlib-only async core utilities."""
+"""Ra.ai shared stdlib-only async core utilities."""
 
 from __future__ import annotations
 
@@ -18,19 +18,26 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any
 
 REPO_ROOT: Path = Path(__file__).resolve().parent.parent
-T = TypeVar("T")
+HANDOFF_DEFAULT: Path = REPO_ROOT / ".ra" / "handoff.json"
 
 SECRET_PAT: re.Pattern[str] = re.compile(
     r"(?:nvapi-[A-Za-z0-9_-]{10,}"
+    r"|csk-[A-Za-z0-9_-]{10,}"
     r"|ghp_[A-Za-z0-9]{10,}"
     r"|github_pat_[A-Za-z0-9_]{10,}"
+    r"|sk-or-[A-Za-z0-9_-]{10,}"
     r"|sk-[A-Za-z0-9_-]{10,}"
     r"|AIza[A-Za-z0-9_-]{10,}"
     r"|gsk_[A-Za-z0-9_-]{10,}"
     r"|Bearer\s+[A-Za-z0-9._-]{10,})"
+)
+
+BRAND_VERSION_PAT: re.Pattern[str] = re.compile(
+    r"(?:Ra\.ai\s+v2(?:\.\d+)?|\bv2\.0(?:\.\d+)?\b|\bv2\.1\b)",
+    re.IGNORECASE,
 )
 
 REDACTED = "[REDACTED]"
@@ -53,10 +60,14 @@ class RaProviderError(RaError):
         *,
         status_code: int | None = None,
         retryable: bool = False,
+        category: str = "transient",
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.retryable = retryable
+        self.category = category
+        self.retry_after = retry_after
 
 
 class RaSecurityError(RaError):
@@ -241,6 +252,19 @@ async def write_text_async(path: Path, content: str) -> None:
     await asyncio.to_thread(_write)
 
 
+async def write_json_atomic_async(path: Path, data: Any) -> None:
+    """Atomically write JSON via a temp sibling file and os.replace."""
+    serialized = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+    def _atomic_write() -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(serialized, encoding="utf-8")
+        os.replace(tmp, path)
+
+    await asyncio.to_thread(_atomic_write)
+
+
 async def read_json_async(path: Path) -> Any:
     """Read and parse a JSON file off the event loop."""
     text = await read_text_async(path)
@@ -250,6 +274,28 @@ async def read_json_async(path: Path) -> Any:
 async def write_json_async(path: Path, data: Any) -> None:
     """Serialize and write JSON off the event loop."""
     await write_text_async(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+async def read_handoff_async(path: Path = HANDOFF_DEFAULT) -> dict[str, Any]:
+    """Read compact .ra/handoff.json state, returning empty dict if missing."""
+    if not path.is_file():
+        return {}
+    try:
+        data = await read_json_async(path)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def write_handoff_async(
+    state: Mapping[str, Any],
+    path: Path = HANDOFF_DEFAULT,
+) -> dict[str, Any]:
+    """Persist .ra/handoff.json atomically with an updated UTC timestamp."""
+    payload = dict(state)
+    payload["updated_at"] = datetime.now(UTC).isoformat()
+    await write_json_atomic_async(path, payload)
+    return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,6 +340,7 @@ def _http_request_sync(
         raise RaProviderError(
             f"HTTP connection error for {url}: {exc.reason}",
             retryable=True,
+            category="transient",
         ) from exc
 
 

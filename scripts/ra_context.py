@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ra.ai v2.0 async deterministic context compressor (outline, slice, log, json)."""
+"""Ra.ai async deterministic context compressor (outline, slice, log, json)."""
 
 from __future__ import annotations
 

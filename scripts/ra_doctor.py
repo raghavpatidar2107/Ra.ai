@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ra.ai v2.0 concurrent async environment health check and secret scanner."""
+"""Ra.ai concurrent async health diagnostics, secret scan, and branding audit."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import os
 import platform
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ if __package__ in {None, ""}:
 import ra_router
 import ra_sync_ides
 from ra_common import (
+    BRAND_VERSION_PAT,
     REPO_ROOT,
     SECRET_PAT,
     RaProviderError,
@@ -74,9 +76,8 @@ CHECK_CLIS: tuple[str, ...] = (
 )
 
 
-def scan_repo_secrets(root: Path = REPO_ROOT) -> list[str]:
-    """Scan repository text files for leaked secret patterns (returns rel paths)."""
-    hits: list[str] = []
+def _iter_repo_text_files(root: Path) -> list[Path]:
+    files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in EXCLUDED_DIRS]
         base = Path(dirpath)
@@ -89,13 +90,34 @@ def scan_repo_secrets(root: Path = REPO_ROOT) -> list[str]:
                 and fname not in {".gitignore", ".env.example"}
             ):
                 continue
-            try:
-                content = fpath.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-            if SECRET_PAT.search(content):
-                hits.append(str(fpath.relative_to(root)))
-    hits.sort()
+            files.append(fpath)
+    files.sort()
+    return files
+
+
+def scan_repo_secrets(root: Path = REPO_ROOT) -> list[str]:
+    """Scan repository text files for leaked secret patterns (returns rel paths)."""
+    hits: list[str] = []
+    for fpath in _iter_repo_text_files(root):
+        try:
+            content = fpath.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if SECRET_PAT.search(content):
+            hits.append(str(fpath.relative_to(root)))
+    return hits
+
+
+def scan_repo_branding(root: Path = REPO_ROOT) -> list[str]:
+    """Fail if forbidden legacy version branding appears in any tracked text file."""
+    hits: list[str] = []
+    for fpath in _iter_repo_text_files(root):
+        try:
+            content = fpath.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if BRAND_VERSION_PAT.search(content):
+            hits.append(str(fpath.relative_to(root)))
     return hits
 
 
@@ -119,14 +141,25 @@ async def probe_fcc_server_async(url: str = "http://127.0.0.1:8082/admin") -> di
 
 
 async def check_ide_sync_async(root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Check synced IDE files and estimate customization token usage."""
+    """Verify all 4 native IDE adapter layouts and Antigravity token budget."""
     required = [
         root / "AGENTS.md",
         root / "CLAUDE.md",
-        root / ".cursor" / "rules" / "ra-ai.mdc",
+        root / ".mcp.json",
         root / ".agents" / "mcp_config.json",
+        root / ".cursor" / "rules" / "ra-ai.mdc",
+    ]
+    required_dirs = [
+        root / ".agents" / "agents",
+        root / ".agents" / "skills",
+        root / ".claude" / "agents",
+        root / ".claude" / "skills",
+        root / ".cursor" / "agents",
+        root / ".codex" / "agents",
     ]
     missing = [str(p.relative_to(root)) for p in required if not p.is_file()]
+    missing.extend(str(d.relative_to(root)) for d in required_dirs if not d.is_dir())
+
     agents_md_lines = 0
     total_tokens = 0
     budget = ra_sync_ides.DEFAULT_BUDGET_TOKENS
@@ -179,15 +212,31 @@ async def run_doctor_async(
     fcc_task = asyncio.create_task(probe_fcc_server_async(fcc_url))
     ide_task = asyncio.create_task(check_ide_sync_async(root))
     secret_task = asyncio.create_task(asyncio.to_thread(scan_repo_secrets, root))
+    brand_task = asyncio.create_task(asyncio.to_thread(scan_repo_branding, root))
+    health_task = asyncio.create_task(
+        ra_router.load_health_async(root / ".ra" / "provider_health.json")
+    )
 
-    fcc_info, ide_info, secret_hits = await asyncio.gather(fcc_task, ide_task, secret_task)
+    fcc_info, ide_info, secret_hits, brand_hits, health = await asyncio.gather(
+        fcc_task,
+        ide_task,
+        secret_task,
+        brand_task,
+        health_task,
+    )
 
-    configured_providers = ra_router.resolve_candidate_providers(effective_env)
+    now = time.time()
+    configured_providers = ra_router.resolve_candidate_providers(effective_env, health=health)
+    cooling = {
+        name: int(ra_router._cooldown_remaining(health, name, now))
+        for name in configured_providers
+        if ra_router._cooldown_remaining(health, name, now) > 0.0
+    }
     clis = {cli: shutil.which(cli) is not None for cli in CHECK_CLIS}
     ram_gib = round(detect_host_ram_gib(), 1)
 
     return {
-        "ok": bool(ide_info["ok"] and not secret_hits),
+        "ok": bool(ide_info["ok"] and not secret_hits and not brand_hits),
         "system": {
             "os": platform.system(),
             "arch": platform.machine(),
@@ -198,9 +247,11 @@ async def run_doctor_async(
         },
         "fcc_server": fcc_info,
         "providers_configured": configured_providers,
+        "providers_cooling": cooling,
         "clis": clis,
         "ide_sync": ide_info,
         "secret_scan": {"ok": len(secret_hits) == 0, "hits": secret_hits},
+        "brand_scan": {"ok": len(brand_hits) == 0, "hits": brand_hits},
     }
 
 
@@ -209,27 +260,32 @@ def _format_human_report(report: dict[str, Any]) -> str:
     fcc = report["fcc_server"]
     ide = report["ide_sync"]
     sec = report["secret_scan"]
+    brand = report["brand_scan"]
     installed_clis = [k for k, v in report["clis"].items() if v]
     sec_label = "PASS (0 hits)" if sec["ok"] else f"FAIL ({len(sec['hits'])} hits)"
+    brand_label = "PASS (0 hits)" if brand["ok"] else f"FAIL ({len(brand['hits'])} hits)"
+    cool_count = len(report.get("providers_cooling", {}))
     lines = [
-        "=== Ra.ai v2.0 Doctor ===",
+        "=== Ra.ai Doctor ===",
         f"Host: {sys_info['os']} {sys_info['arch']} | Python {sys_info['python']} | "
         f"{sys_info['cpu_count']} CPU | {sys_info['ram_gib']} GiB RAM | "
         f"GPU={'yes' if sys_info['gpu_detected'] else 'no'}",
         f"fcc-server ({fcc['url']}): {'UP (200)' if fcc['ok'] else 'DOWN (optional)'}",
-        f"Configured providers: {', '.join(report['providers_configured']) or 'none'}",
+        f"Active providers: {', '.join(report['providers_configured']) or 'none'} "
+        f"(cooling: {cool_count})",
         f"Installed CLIs: {', '.join(installed_clis) or 'none'}",
-        f"IDE sync: {'OK' if ide['ok'] else 'FAIL'} | "
+        f"4-IDE sync: {'OK' if ide['ok'] else 'FAIL'} | "
         f"AGENTS.md={ide['agents_md_lines']} lines | "
         f"~{ide['estimated_tokens']}/{ide['token_budget']} tokens",
         f"Secret scan: {sec_label}",
+        f"Branding scan: {brand_label}",
         f"Overall: {'PASS' if report['ok'] else 'FAIL'}",
     ]
     return "\n".join(lines)
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Ra.ai v2.0 health doctor")
+    parser = argparse.ArgumentParser(description="Ra.ai health doctor")
     parser.add_argument("--root", default=str(REPO_ROOT))
     parser.add_argument("--fcc-url", default="http://127.0.0.1:8082/admin")
     parser.add_argument("--json", action="store_true", dest="as_json")
