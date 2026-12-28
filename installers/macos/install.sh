@@ -9,14 +9,8 @@ for arg in "$@"; do
   fi
 done
 
-ARCH="$(uname -m 2>/dev/null || echo unknown)"
-echo "[Ra.ai macOS] Arch=$ARCH | Brew=$(command -v brew >/dev/null 2>&1 && echo yes || echo no)"
-if [ "$ARCH" = "arm64" ]; then
-  echo "[Ra.ai macOS] Apple Silicon detected (Metal acceleration available for optional local engines)."
-fi
-
-python3 "$ROOT_DIR/scripts/ra_sync_ides.py" --root "$ROOT_DIR"
-python3 "$ROOT_DIR/scripts/ra_doctor.py" --root "$ROOT_DIR"
+python3 "$ROOT_DIR/scripts/ra_sync_ides.py" --root "$ROOT_DIR" >/dev/null
+python3 "$ROOT_DIR/scripts/ra_doctor.py" --root "$ROOT_DIR" >/dev/null
 
 if [ "$NON_INTERACTIVE" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
   python3 "$ROOT_DIR/scripts/ra_setup.py" --root "$ROOT_DIR"

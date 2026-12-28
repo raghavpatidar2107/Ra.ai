@@ -9,9 +9,8 @@ for arg in "$@"; do
   fi
 done
 
-echo "[Ra.ai Linux/WSL] Syncing 4-IDE native adapters..."
-python3 "$ROOT_DIR/scripts/ra_sync_ides.py" --root "$ROOT_DIR"
-python3 "$ROOT_DIR/scripts/ra_doctor.py" --root "$ROOT_DIR"
+python3 "$ROOT_DIR/scripts/ra_sync_ides.py" --root "$ROOT_DIR" >/dev/null
+python3 "$ROOT_DIR/scripts/ra_doctor.py" --root "$ROOT_DIR" >/dev/null
 
 if [ "$NON_INTERACTIVE" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
   python3 "$ROOT_DIR/scripts/ra_setup.py" --root "$ROOT_DIR"
