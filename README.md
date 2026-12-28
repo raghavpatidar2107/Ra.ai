@@ -2,26 +2,30 @@
 
 A 100% free, **stdlib-only Python 3.12 async multi-agent orchestration framework** that installs and configures itself across **Linux, macOS, Windows, and Mobile/Cloud Web**, and syncs natively to **Antigravity, Claude Code, Cursor, and Codex/OpenCode**.
 
-## Quick Start (1 Command per OS)
+## Quick Start (All Devices & Users)
 
 **Prerequisites:** Python 3.12+ and Git.
 
-```bash
-# Linux / macOS / WSL (1-line clone + install)
-git clone https://github.com/raghavpatidar2107/Ra.ai.git && cd Ra.ai && bash install.sh
-```
-
-```powershell
-# Windows PowerShell 7+ (1-line clone + install)
-git clone https://github.com/raghavpatidar2107/Ra.ai.git; cd Ra.ai; pwsh -File installers/windows/install.ps1
-```
-
-| Platform | Command |
+| Device / OS | 1-Line Clone + Install Command |
 | :--- | :--- |
-| Linux / WSL | `bash install.sh` |
-| macOS / Apple Silicon | `bash installers/macos/install.sh` |
-| Windows (PowerShell 7+) | `pwsh -File installers/windows/install.ps1` |
-| Mobile / Cloud Web (0-GPU) | `bash installers/mobile-web/setup.sh` |
+| Linux / WSL | `git clone https://github.com/raghavpatidar2107/Ra.ai.git && cd Ra.ai && bash install.sh` |
+| macOS / Apple Silicon | `git clone https://github.com/raghavpatidar2107/Ra.ai.git && cd Ra.ai && bash installers/macos/install.sh` |
+| Windows (PowerShell 7+) | `git clone https://github.com/raghavpatidar2107/Ra.ai.git; cd Ra.ai; pwsh -File installers/windows/install.ps1` |
+| Mobile / Cloud Web (0-GPU) | `git clone https://github.com/raghavpatidar2107/Ra.ai.git && cd Ra.ai && bash installers/mobile-web/setup.sh` |
+
+**Already cloned?** Run just the installer script for your device:
+
+- Linux / WSL: `bash install.sh` (or `bash installers/linux/install.sh`)
+- macOS / Apple Silicon: `bash installers/macos/install.sh`
+- Windows (PowerShell 7+): `pwsh -File installers/windows/install.ps1`
+- Mobile / Cloud Web (0-GPU): `bash installers/mobile-web/setup.sh`
+
+**User Setup Options:**
+
+- **New / 0-API user:** Just run the installer — everything works immediately without any API key.
+- **Interactive terminal user:** The installer finishes core setup first, then automatically opens `python3 scripts/ra_setup.py`.
+- **Non-interactive / AI-agent / CI:** `python3 scripts/ra_setup.py --non-interactive` (completes safely with zero prompts).
+- **Optional CLI tools (`uv`, `claude`, `codex`, `opencode`, `fcc-server`):** `python3 scripts/ra_setup.py --with-clis`.
 
 Every installer completes zero-key core setup (`ra_sync_ides.py` + `ra_doctor.py`) first, then automatically launches `python3 scripts/ra_setup.py` **only** inside an interactive terminal (never hangs AI agent shells).
 
@@ -74,27 +78,51 @@ State persists cleanly across sessions in `.ra/memory.db` and `.ra/handoff.json`
 ## Common Commands
 
 ```bash
+# Health, setup & IDE sync
 python3 scripts/ra_doctor.py
 python3 scripts/ra_setup.py
+python3 scripts/ra_setup.py --non-interactive
+python3 scripts/ra_setup.py --with-clis
+python3 scripts/ra_sync_ides.py
+
+# Multi-provider router, thinking, parallel helpers, cache & telemetry
 python3 scripts/ra_router.py --list-providers
 python3 scripts/ra_router.py --prompt "Reply with OK"
+python3 scripts/ra_router.py --prompt "Reply with OK" --no-cache --handoff
 python3 scripts/ra_router.py --thinking auto|off|low|medium|high --prompt "Design an API schema"
 python3 scripts/ra_router.py --parallel-tasks tasks.json --max-workers 4 --thinking off
+python3 scripts/ra_router.py --stats
 python3 scripts/ra_router.py --reset-health
+
+# Zero-token local context & diff tools
+python3 scripts/ra_context.py stats scripts/ra_router.py
 python3 scripts/ra_context.py outline scripts/ra_router.py
+python3 scripts/ra_context.py slice scripts/ra_router.py 1 80
+python3 scripts/ra_context.py compress-log app.log
+python3 scripts/ra_context.py compress-json data.json
+python3 scripts/ra_context.py diff-summary changes.diff
+
+# Persistent SQLite FTS5 memory & compaction
 python3 scripts/ra_memory.py add decision "Use stdlib-only Python 3.12 runtime" --tags arch
+python3 scripts/ra_memory.py search "stdlib"
+python3 scripts/ra_memory.py sync-handoff
+python3 scripts/ra_memory.py compact --keep 200
+
+# Optional isolated modules
 python3 scripts/ra_module.py list
-python3 scripts/ra_sync_ides.py
+python3 scripts/ra_module.py match "duckdb analytics"
+python3 scripts/ra_module.py install data
+python3 scripts/ra_module.py uninstall data
 ```
 
 ## Managing Keys After Install
 
-After the one-time install, you can add, change, remove, or view your keys anytime (input is masked and never echoed):
+After the one-time install, you can add, change, remove, or view keys for any provider (`nvidia`, `gemini`, `groq`, `cerebras`, `mistral`, `openrouter`, `sambanova`, `cloudflare`, `zai`, `ollama`) anytime — input is masked and never echoed:
 
 ```bash
 python3 scripts/ra_setup.py --list-keys
-python3 scripts/ra_setup.py --set-key gemini      # add or change a key
-python3 scripts/ra_setup.py --remove-key gemini   # remove a key
+python3 scripts/ra_setup.py --set-key <provider>      # add or change a key
+python3 scripts/ra_setup.py --remove-key <provider>   # remove a key
 ```
 
 You can also add, update, or turn off keys anytime in **Settings** (`Environment / Network Secrets`).
