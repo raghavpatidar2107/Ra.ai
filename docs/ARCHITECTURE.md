@@ -1,10 +1,10 @@
-# Ra.ai Handoff & On-Demand Helper Lifecycle
+# Handoffs & On-Demand Helpers
 
-See the full repository map in [../ARCHITECTURE.md](../ARCHITECTURE.md).
+Want the full system map and diagrams? Check [../ARCHITECTURE.md](../ARCHITECTURE.md).
 
-## `.ra/handoff.json` Contract
+## Passing State via `.ra/handoff.json`
 
-Agents exchange compact state atomically via `ra_common.read_handoff_async` / `ra_common.write_handoff_async`:
+Instead of re-reading huge chat histories, agents swap one tiny JSON snapshot atomically via `ra_common.read_handoff_async` and `ra_common.write_handoff_async`:
 
 ```json
 {
@@ -18,8 +18,8 @@ Agents exchange compact state atomically via `ra_common.read_handoff_async` / `r
 }
 ```
 
-## On-Demand Parallel Helper Policy
+## Keeping Parallel Helpers Smart
 
-- **Default:** Single-thread sequential core (`ra-boss` + 1 active worker).
-- **Parallel Trigger:** Spawn 2-4 bounded workers (`--parallel-tasks <json>`) ONLY for truly independent subtasks (multi-source research, non-overlapping file audits, independent bulk chunks).
-- **Immediate Teardown:** Workers return only compact JSON summaries and exit immediately.
+- **Default:** Stay single-thread (`ra-boss` + 1 focused worker). Faster, cleaner, way fewer tokens.
+- **When to fan out:** Spin up **2–4 bounded helpers** (`--parallel-tasks <json>`) *only* when tasks truly don't depend on each other — multi-source research, non-overlapping file audits, or independent bulk chunks.
+- **Clean exit:** Every helper hands back a short JSON summary and shuts down right away. Zero lingering context burn.

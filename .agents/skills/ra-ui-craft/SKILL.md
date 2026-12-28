@@ -1,9 +1,9 @@
 ---
 name: ra-ui-craft
-description: Design crisp, accessible interfaces using structured DESIGN.md tokens and real browser DOM verification.
+description: Sharp, accessible interfaces built from DESIGN.md tokens and verified in a real browser.
 ---
 
 # ra-ui-craft
-1. Define palette, typography, spacing, and motion tokens in `DESIGN.md` before coding UI.
-2. Avoid generic boilerplate layouts; ensure keyboard navigation, focus states, and strong contrast.
-3. Verify rendered UI via Chrome DevTools MCP DOM inspection or optional `ui-qa` Playwright pack.
+1. Lock palette, typography, spacing, and motion tokens in `DESIGN.md` before writing UI code.
+2. Skip cookie-cutter layouts; nail keyboard navigation, clear focus states, and strong contrast.
+3. Check the real rendered UI with Chrome DevTools MCP DOM inspection or the optional `ui-qa` Playwright pack.

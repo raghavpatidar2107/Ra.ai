@@ -1,15 +1,15 @@
-# Ra.ai Mobile / Cloud Web Setup Guide
+# Running Ra.ai from Your Phone or Browser
 
-When using **Antigravity Web** (from a phone or tablet browser), run the 0-GPU bootstrap:
+On **Antigravity Web** (phone, tablet, or any browser), run the zero-GPU setup first:
 
 ```bash
 bash installers/mobile-web/setup.sh
 ```
 
-Never paste API keys into the AI chat window. Add them via:
+Never paste API keys into chat. Drop them safely into:
 **Antigravity → Settings → Environment → Network Secrets**
 
-| Env Var | Provider | Allowed Host | Signup URL |
+| Env Var | Provider | Allowed Host | Grab a Key |
 | :--- | :--- | :--- | :--- |
 | `CEREBRAS_API_KEY` | Cerebras | `api.cerebras.ai` | https://cloud.cerebras.ai/ |
 | `NVIDIA_API_KEY` | NVIDIA NIM | `integrate.api.nvidia.com` | https://build.nvidia.com/settings/api-keys |
@@ -21,4 +21,4 @@ Never paste API keys into the AI chat window. Add them via:
 | `CLOUDFLARE_API_TOKEN` | Cloudflare Workers AI | `api.cloudflare.com` | https://dash.cloudflare.com/ |
 | `ZAI_API_KEY` | Z.ai | `api.z.ai` | https://open.bigmodel.cn/ |
 
-Set `RA_MAX_PROVIDERS=5` (default) to keep up to 5 active cloud keys enabled in the automatic failover pool.
+Set `RA_MAX_PROVIDERS=5` (default) to keep up to 5 cloud keys ready in your automatic failover pool.

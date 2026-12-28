@@ -1,6 +1,8 @@
-# Ra.ai Architecture
+# How Ra.ai Works
 
-## Orchestration & Bounded Parallel Helper Flow
+A bird's-eye look at how the team collaborates, stays lean, syncs to every IDE, and keeps running when a provider drops out.
+
+## Team Flow & On-Demand Helpers
 
 ```mermaid
 ---
@@ -23,7 +25,7 @@ flowchart TD
     Verify --> State[".ra/memory.db\n+ handoff.json"]
 ```
 
-## 4-IDE Native Sync Graph
+## One Core, Four IDEs
 
 ```mermaid
 ---
@@ -41,7 +43,7 @@ flowchart TD
     Sync --> CX["Codex CLI:\nAGENTS.md\n.codex/agents"]
 ```
 
-## Multi-Provider Failover Flow
+## Automatic Failover Loop
 
 ```mermaid
 ---
@@ -60,15 +62,15 @@ flowchart TD
     Cool --> Next["Failover to\nNext Provider"]
 ```
 
-## Module Dependency Graph
+## The 8 Engine Scripts (100% Python 3.12 Stdlib)
 
-| Script | Responsibility |
+| Script | What it does |
 | :--- | :--- |
-| `scripts/ra_common.py` | Exceptions, `SECRET_PAT`, `BRAND_VERSION_PAT`, JSON redacting logger, `retry_async`, proxy-safe HTTP/FS/SQLite/subprocess, atomic `.ra/handoff.json` |
-| `scripts/ra_router.py` | 10-provider catalog (9 cloud + Ollama), self-healing model fallback, `.ra/provider_health.json` cooldown failover, bounded `2-4` `--parallel-tasks` |
-| `scripts/ra_setup.py` | One-shot automatic onboarding, account key auto-pickup, clean warnings, permanent repo binding, `chmod 600` `.env` |
-| `scripts/ra_context.py` | Zero-token async AST/heading outline, line slicer, log deduplicator, JSON/JSONL schema compressor |
-| `scripts/ra_memory.py` | Zero-token async SQLite FTS5/BM25 memory with guaranteed connection closing |
-| `scripts/ra_module.py` | Async isolated venv/tool manager (no `shell=True`, path-traversal guard, OSI policy) |
-| `scripts/ra_sync_ides.py` | 4-IDE native adapter generator enforcing `AGENTS.md < 45` lines and `< 20,000` Antigravity tokens |
-| `scripts/ra_doctor.py` | Concurrent diagnostics: OS/RAM/GPU, `:8082`, provider cooldowns, 4-IDE sync, secret scan, branding audit |
+| `scripts/ra_common.py` | Shared foundation: errors, secret/brand regexes, redacting JSON logger, `retry_async`, proxy-safe HTTP/FS/SQLite/subprocess, atomic `.ra/handoff.json`, token estimator |
+| `scripts/ra_router.py` | 10-provider failover pool (9 cloud + Ollama), self-healing model fallback, SHA-256 response cache, efficiency `--stats`, `--thinking` control, bounded `2-4` parallel workers |
+| `scripts/ra_setup.py` | One-shot auto-setup, account key auto-pickup, clean English warnings, permanent repo binding, hidden key input (`chmod 600` `.env`) |
+| `scripts/ra_context.py` | Zero-token file prep: `stats`, AST/heading `outline`, line `slice`, log dedup, JSON/JSONL schema compressor, `diff-summary` |
+| `scripts/ra_memory.py` | Zero-token SQLite FTS5/BM25 project memory with `sync-handoff`, `compact`, and leak-free connection closing |
+| `scripts/ra_module.py` | Optional isolated venv/tool installer (no `shell=True`, path-traversal blocked, OSI license policy enforced) |
+| `scripts/ra_sync_ides.py` | Syncs `core/` out to all 4 IDEs while keeping `AGENTS.md < 45` lines and Antigravity under `20,000` tokens |
+| `scripts/ra_doctor.py` | One-command checkup: OS/RAM/GPU, `:8082`, provider health, 4-IDE sync, secret scan, and branding audit |
