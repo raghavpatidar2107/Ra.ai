@@ -37,8 +37,8 @@ START_LINES: tuple[str, str] = (
 )
 
 NO_KEYS_WARNING_LINES: tuple[str, str] = (
-    "Aapke account mein koi key nahi hai, isliye Ra.ai apna full potential use nahi kar payega.",
-    "Full potential ke liye Settings mein jaakar key add kar lein.",
+    "No keys were found in your account, so Ra.ai cannot run at full potential.",
+    "Go to Settings to add a key for full potential.",
 )
 
 PROVIDER_DISPLAY_NAMES: dict[str, str] = {
