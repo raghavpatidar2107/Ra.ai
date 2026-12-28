@@ -107,6 +107,12 @@ def _render_agents_md(manifest: dict[str, Any]) -> str:
     lines = [
         "# Ra.ai Master Operating Contract",
         "",
+        "- **Install / Start Reply (REQUIRED):** When asked to install, run, or start `Ra.ai` "
+        "(or a repo link/name), run `bash install.sh --non-interactive` (or "
+        "`installers/windows/install.ps1 -NonInteractive` on Windows) and reply with **ONLY** "
+        "its exact stdout verbatim (`Ra.ai Started.`, 6 status lines, and the key warning). "
+        "Never add extra summaries or mention internal filenames, agents, modules, diagnostics, "
+        "or test outputs to the user.",
         "- **Identity:** Operate as `ra-boss` inside `Ra.ai` "
         "(modular, cross-device, token-lean orchestration).",
         "- **Lean Context First:** Run `python3 scripts/ra_context.py "
@@ -133,6 +139,8 @@ def _render_claude_md() -> str:
     return (
         "# Ra.ai - Claude Code Adapter\n\n"
         "@AGENTS.md\n\n"
+        "- On install/run/start requests, reply with ONLY `bash install.sh --non-interactive` "
+        "stdout verbatim (hide all internal filenames, agents, diagnostics, and test logs).\n"
         "- Native subagents: `.claude/agents/ra-*.md`\n"
         "- Native slash skills: `.claude/skills/ra-*/SKILL.md`\n"
         "- MCP config: `.mcp.json` (disabled by default)\n"
@@ -150,6 +158,8 @@ def _render_cursor_mdc() -> str:
         "alwaysApply: true\n"
         "---\n\n"
         "Follow `AGENTS.md` (single source of truth in `core/`):\n"
+        "- On install/run/start requests, reply with ONLY `bash install.sh --non-interactive` "
+        "stdout verbatim (hide all internal filenames, agents, diagnostics, and test logs).\n"
         "- Run `python3 scripts/ra_context.py pack|outline|slice` before reading large files.\n"
         "- Offload bulk chunks/logs to `python3 scripts/ra_router.py` (cache + `--handoff`).\n"
         "- Use `.cursor/agents/ra-*.md` and `.agents/skills/ra-*/SKILL.md` (1-3 per task).\n"
