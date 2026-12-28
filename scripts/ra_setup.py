@@ -32,11 +32,7 @@ from ra_common import (
 DEFAULT_MAX_APIS = 5
 CLOUD_CATALOG: tuple[str, ...] = tuple(ra_router.catalog_provider_names(include_local=False))
 
-START_LINES: tuple[str, str] = (
-    'Ra.ai Started. Type what you want to build '
-    '(or paste a repo link/name + "install/run/start") to begin.',
-    "Everything sets up automatically in the background—no filenames or setup steps needed.",
-)
+START_LINES: tuple[str, ...] = ("Ra.ai, Started",)
 
 NO_KEYS_WARNING_LINES: tuple[str, str] = (
     "No keys were found in your account, so Ra.ai cannot run at full potential.",
@@ -154,22 +150,11 @@ async def run_setup_wizard_async(
     bound_repo = await bind_repo_if_requested_async(repo_message, handoff_path=handoff_path)
 
     output_fn(START_LINES[0])
-    output_fn(START_LINES[1])
-    output_fn("📦 Download & Set Up: Ready automatically with no extra apps or add-ons.")
+    for line in format_key_notice(enabled, max_apis=max_apis):
+        output_fn(line)
 
-    if doc_res["ok"]:
-        output_fn("⚙️ Plug In & Safety Check: Connected cleanly; no private keys exposed.")
-    else:
-        output_fn("⚙️ Plug In & Safety Check: Completed with a safety warning to review.")
-
-    key_lines = format_key_notice(enabled, max_apis=max_apis)
-    output_fn(f"🔑 Key Auto-Pickup: {key_lines[0]}")
-    for extra in key_lines[1:]:
-        output_fn(extra)
-
-    output_fn("🧠 Understand & Plan: Only needed skills selected; short plan ready.")
-    output_fn("⚡ Build Smartly: Main work runs with helpers for research and side tasks.")
-    output_fn("✅ Inspect & Remember: Checked for bugs and leaks; continuity note saved.")
+    if not doc_res["ok"]:
+        output_fn("Completed with a safety warning to review.")
 
     if bound_repo:
         output_fn(f"Repo bound permanently for this project: {bound_repo}")
