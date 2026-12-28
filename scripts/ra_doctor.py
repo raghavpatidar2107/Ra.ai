@@ -27,6 +27,7 @@ from ra_common import (
     RaTimeoutError,
     RetryPolicy,
     detect_host_ram_gib,
+    estimate_tokens,
     http_request_async,
     load_env_with_defaults,
     read_json_async,
@@ -171,14 +172,12 @@ async def check_ide_sync_async(root: Path = REPO_ROOT) -> dict[str, Any]:
     if (root / "AGENTS.md").is_file():
         text = (root / "AGENTS.md").read_text(encoding="utf-8", errors="replace")
         agents_md_lines = len(text.splitlines())
-        total_tokens += ra_sync_ides.estimate_tokens(text)
+        total_tokens += estimate_tokens(text)
 
     for folder in (root / ".agents" / "agents", root / ".agents" / "skills"):
         if folder.is_dir():
             for md in folder.rglob("*.md"):
-                total_tokens += ra_sync_ides.estimate_tokens(
-                    md.read_text(encoding="utf-8", errors="replace")
-                )
+                total_tokens += estimate_tokens(md.read_text(encoding="utf-8", errors="replace"))
 
     ok = (
         not missing

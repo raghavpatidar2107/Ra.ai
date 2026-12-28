@@ -15,7 +15,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ra_common import REPO_ROOT, run_sqlite_async
+from ra_common import HANDOFF_DEFAULT, REPO_ROOT, read_handoff_async, run_sqlite_async
 
 DEFAULT_DB = REPO_ROOT / ".ra" / "memory.db"
 
@@ -142,6 +142,67 @@ async def delete_memory_async(key: str, *, db_path: Path = DEFAULT_DB) -> bool:
     return await run_sqlite_async(db_path, _op)
 
 
+async def compact_memory_async(keep: int = 200, *, db_path: Path = DEFAULT_DB) -> int:
+    """Prune oldest memories beyond keep count and run SQLite VACUUM."""
+    safe_keep = max(0, int(keep))
+
+    def _op(conn: sqlite3.Connection) -> int:
+        _init_schema(conn)
+        rows = conn.execute(
+            "SELECT id, key, value, tags FROM memories "
+            "ORDER BY updated_at DESC, id DESC LIMIT -1 OFFSET ?",
+            (safe_keep,),
+        ).fetchall()
+        for row in rows:
+            conn.execute(
+                "INSERT INTO memories_fts(memories_fts, rowid, key, value, tags) "
+                "VALUES('delete', ?, ?, ?, ?)",
+                (row["id"], row["key"], row["value"], row["tags"]),
+            )
+            conn.execute("DELETE FROM memories WHERE id = ?", (row["id"],))
+        conn.commit()
+        if rows:
+            conn.execute("VACUUM")
+        return len(rows)
+
+    return await run_sqlite_async(db_path, _op)
+
+
+async def sync_from_handoff_async(
+    *,
+    handoff_path: Path = HANDOFF_DEFAULT,
+    db_path: Path = DEFAULT_DB,
+) -> int:
+    """Index bound_repo and decisions from .ra/handoff.json into FTS5 memory."""
+    state = await read_handoff_async(handoff_path)
+    if not state:
+        return 0
+    count = 0
+    bound = state.get("bound_repo")
+    if isinstance(bound, str) and bound.strip():
+        await add_memory_async(
+            "handoff:bound_repo",
+            bound.strip(),
+            tags="handoff,repo",
+            db_path=db_path,
+        )
+        count += 1
+    decisions = state.get("decisions")
+    if isinstance(decisions, list):
+        for idx, item in enumerate(decisions, start=1):
+            text = str(item).strip()
+            if not text:
+                continue
+            await add_memory_async(
+                f"handoff:decision:{idx}",
+                text,
+                tags="handoff,decision",
+                db_path=db_path,
+            )
+            count += 1
+    return count
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Ra.ai SQLite FTS5 project memory")
     parser.add_argument("--db", default=str(DEFAULT_DB), help="Path to SQLite DB")
@@ -158,6 +219,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_del = sub.add_parser("delete", help="Delete a memory entry by key")
     p_del.add_argument("key")
+
+    p_compact = sub.add_parser("compact", help="Prune oldest entries and VACUUM the database")
+    p_compact.add_argument("--keep", type=int, default=200)
+
+    p_sync = sub.add_parser("sync-handoff", help="Index bound_repo and decisions from handoff.json")
+    p_sync.add_argument("--handoff", default=str(HANDOFF_DEFAULT))
     return parser
 
 
@@ -174,6 +241,14 @@ async def _async_main(argv: list[str] | None = None) -> int:
         deleted = await delete_memory_async(args.key, db_path=db_path)
         print(json.dumps({"key": args.key, "deleted": deleted}))
         return 0 if deleted else 1
+    elif args.command == "compact":
+        pruned = await compact_memory_async(keep=args.keep, db_path=db_path)
+        print(json.dumps({"pruned": pruned, "keep": max(0, int(args.keep))}))
+    elif args.command == "sync-handoff":
+        synced = await sync_from_handoff_async(
+            handoff_path=Path(args.handoff), db_path=db_path
+        )
+        print(json.dumps({"synced": synced}))
     return 0
 
 

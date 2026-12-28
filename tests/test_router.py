@@ -645,6 +645,144 @@ class TestRouter(unittest.TestCase):
         self.assertEqual(captured[1]["thinking"], "high")
         self.assertEqual(captured[1]["max_tokens"], 256)
 
+    def test_router_cache_eviction_and_metrics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "cache.json"
+            metrics_path = Path(tmp) / "metrics.json"
+            health_path = Path(tmp) / "health.json"
+
+            # Corrupt cache/metrics handled gracefully
+            cache_path.write_text("{bad", encoding="utf-8")
+            metrics_path.write_text("[]", encoding="utf-8")
+            self.assertEqual(asyncio.run(ra_router.load_cache_async(cache_path)), {})
+            self.assertEqual(
+                asyncio.run(ra_router.load_metrics_async(metrics_path))["cache_hits"], 0
+            )
+            metrics_path.write_text("{bad", encoding="utf-8")
+            self.assertEqual(
+                asyncio.run(ra_router.load_metrics_async(metrics_path))["cache_misses"], 0
+            )
+
+            # Secret refusal in cache
+            fake_secret = "nvapi-" + "Z" * 20
+            self.assertFalse(
+                asyncio.run(
+                    ra_router.save_cache_entry_async(
+                        "sec",
+                        {"provider": "nvidia", "model": "m", "text": fake_secret},
+                        cache_path=cache_path,
+                    )
+                )
+            )
+            self.assertFalse(
+                asyncio.run(
+                    ra_router.save_cache_entry_async(
+                        "empty",
+                        {"provider": "nvidia", "model": "m", "text": ""},
+                        cache_path=cache_path,
+                    )
+                )
+            )
+
+            # Cache miss then hit + failover metric + --no-cache bypass
+            calls = {"n": 0}
+
+            async def _fake_try(spec: Any, **kwargs: Any) -> Any:
+                calls["n"] += 1
+                return (
+                    {"provider": spec.name, "model": "m", "text": "CACHED_OK", "truncated": False},
+                    [],
+                    "",
+                    0.0,
+                )
+
+            with patch.object(ra_router, "_try_provider_models_async", side_effect=_fake_try):
+                r1 = asyncio.run(
+                    ra_router.route_prompt_async(
+                        "hello cache",
+                        env={"NVIDIA_API_KEY": "k"},
+                        health_path=health_path,
+                        cache_path=cache_path,
+                        metrics_path=metrics_path,
+                    )
+                )
+                r2 = asyncio.run(
+                    ra_router.route_prompt_async(
+                        "hello cache",
+                        env={"NVIDIA_API_KEY": "k"},
+                        health_path=health_path,
+                        cache_path=cache_path,
+                        metrics_path=metrics_path,
+                    )
+                )
+                r3 = asyncio.run(
+                    ra_router.route_prompt_async(
+                        "hello cache",
+                        env={"NVIDIA_API_KEY": "k"},
+                        health_path=health_path,
+                        cache_path=cache_path,
+                        metrics_path=metrics_path,
+                        use_cache=False,
+                    )
+                )
+            self.assertFalse(r1["cached"])
+            self.assertTrue(r2["cached"])
+            self.assertFalse(r3["cached"])
+            self.assertEqual(calls["n"], 2)
+
+            metrics = asyncio.run(ra_router.load_metrics_async(metrics_path))
+            self.assertEqual(metrics["cache_hits"], 1)
+            self.assertEqual(metrics["cache_misses"], 2)
+            self.assertGreater(metrics["est_tokens_saved"], 0)
+
+            # Eviction past MAX_CACHE_ENTRIES
+            with patch.object(ra_router, "MAX_CACHE_ENTRIES", 2):
+                for i in range(4):
+                    asyncio.run(
+                        ra_router.save_cache_entry_async(
+                            f"k{i}",
+                            {"provider": "nvidia", "model": "m", "text": f"v{i}"},
+                            cache_path=cache_path,
+                        )
+                    )
+            final_cache = asyncio.run(ra_router.load_cache_async(cache_path))
+            self.assertEqual(len(final_cache), 2)
+
+            # Record failover metric branch
+            m2 = asyncio.run(
+                ra_router.record_metrics_async(failover=True, metrics_path=metrics_path)
+            )
+            self.assertEqual(m2["failovers"], 1)
+
+    def test_router_cli_stats_and_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            handoff_path = Path(tmp) / "handoff.json"
+            cache_path = Path(tmp) / "cache.json"
+            metrics_path = Path(tmp) / "metrics.json"
+            with (
+                patch.object(ra_router, "HANDOFF_DEFAULT", handoff_path),
+                patch.object(ra_router, "DEFAULT_CACHE_PATH", cache_path),
+                patch.object(ra_router, "DEFAULT_METRICS_PATH", metrics_path),
+                patch.object(
+                    ra_router,
+                    "route_prompt_async",
+                    return_value={
+                        "provider": "nvidia",
+                        "model": "m",
+                        "text": "DONE",
+                        "cached": False,
+                        "truncated": False,
+                    },
+                ),
+            ):
+                self.assertEqual(ra_router.main(["--stats"]), 0)
+                self.assertEqual(
+                    ra_router.main(["--prompt", "hi", "--handoff", "--no-cache"]),
+                    0,
+                )
+            saved = json.loads(handoff_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["last_router_result"]["summary"], "DONE")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -223,6 +223,18 @@ class TestCommon(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_estimate_tokens_and_truncate_middle(self) -> None:
+        self.assertEqual(ra_common.estimate_tokens(""), 0)
+        self.assertEqual(ra_common.estimate_tokens("abcd"), 1)
+        self.assertEqual(ra_common.estimate_tokens("abcde"), 2)
+        self.assertEqual(ra_common.truncate_middle("short", max_chars=20), "short")
+        self.assertEqual(ra_common.truncate_middle("short", max_chars=0), "short")
+        self.assertEqual(ra_common.truncate_middle("a" * 50, max_chars=10), "a" * 10)
+        mid = ra_common.truncate_middle("HEAD" + "x" * 200 + "TAIL", max_chars=40)
+        self.assertIn("...[truncated]...", mid)
+        self.assertTrue(mid.startswith("HEAD"))
+        self.assertTrue(mid.endswith("TAIL"))
+
 
 if __name__ == "__main__":
     unittest.main()

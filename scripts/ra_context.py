@@ -16,7 +16,7 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ra_common import read_text_async
+from ra_common import estimate_tokens, read_text_async
 
 TIMESTAMP_PAT = re.compile(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b")
 HEX_PAT = re.compile(r"\b0x[0-9a-fA-F]+\b")
@@ -134,6 +134,43 @@ def compress_json_text(source: str) -> str:
         return json.dumps(summary, indent=2)
 
 
+def compute_file_stats(path: Path, source: str) -> dict[str, Any]:
+    """Return compact line, char, and estimated token budget stats for a file."""
+    lines = source.splitlines()
+    return {
+        "file": path.name,
+        "lines": len(lines),
+        "chars": len(source),
+        "est_tokens": estimate_tokens(source),
+    }
+
+
+def summarize_diff_text(diff_text: str) -> str:
+    """Compress a unified git diff into file deltas and hunk headers only."""
+    if not diff_text.strip():
+        return "Empty diff (0 files changed)"
+    files: list[str] = []
+    added = 0
+    removed = 0
+    hunks: list[str] = []
+    current = ""
+    for line in diff_text.splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split()
+            current = parts[-1].removeprefix("b/") if len(parts) >= 4 else line
+            files.append(current)
+        elif line.startswith("@@"):
+            tag = f"{current}: {line}" if current else line
+            hunks.append(tag)
+        elif line.startswith("+") and not line.startswith("+++"):
+            added += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            removed += 1
+    header = f"# Diff summary: {len(files)} files, +{added}/-{removed} lines"
+    shown_hunks = hunks[:20]
+    return "\n".join([header, *(f"file: {f}" for f in files), *shown_hunks])
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Ra.ai deterministic context compressor")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -152,6 +189,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_json = sub.add_parser("compress-json", help="Summarize JSON/JSONL schema")
     p_json.add_argument("path")
+
+    p_stats = sub.add_parser("stats", help="Estimate lines, chars, and tokens before reading")
+    p_stats.add_argument("path")
+
+    p_diff = sub.add_parser("diff-summary", help="Compress a unified git diff file")
+    p_diff.add_argument("path")
     return parser
 
 
@@ -170,6 +213,10 @@ async def _async_main(argv: list[str] | None = None) -> int:
         print(compress_log_text(content, max_entries=args.max_entries))
     elif args.command == "compress-json":
         print(compress_json_text(content))
+    elif args.command == "stats":
+        print(json.dumps(compute_file_stats(path, content), indent=2))
+    elif args.command == "diff-summary":
+        print(summarize_diff_text(content))
     return 0
 
 

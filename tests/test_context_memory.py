@@ -98,6 +98,72 @@ class TestContextAndMemory(unittest.TestCase):
             self.assertEqual(ra_memory.main(["--db", str(db), "delete", "k"]), 0)
             self.assertEqual(ra_memory.main(["--db", str(db), "delete", "k"]), 1)
 
+    def test_context_stats_and_diff_summary(self) -> None:
+        src = "def alpha():\n    return 1\n\ndef beta():\n    return 2\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mod.py"
+            p.write_text(src, encoding="utf-8")
+            stats = ra_context.compute_file_stats(p, src)
+            self.assertEqual(stats["lines"], 5)
+            self.assertGreaterEqual(int(stats["est_tokens"]), 1)
+            self.assertEqual(ra_context.main(["stats", str(p)]), 0)
+            self.assertEqual(ra_context.main(["stats", str(Path(tmp) / "nope.py")]), 1)
+
+            diff_text = (
+                "diff --git a/a.py b/a.py\n"
+                "--- a/a.py\n"
+                "+++ b/a.py\n"
+                "@@ -1 +1,2 @@\n"
+                "-old\n"
+                "+new\n"
+                "+extra\n"
+            )
+            summary = ra_context.summarize_diff_text(diff_text)
+            self.assertIn("a.py", summary)
+            self.assertIn("+2", summary)
+            self.assertIn("-1", summary)
+            self.assertIn("Empty diff", ra_context.summarize_diff_text(""))
+            diff_file = Path(tmp) / "changes.diff"
+            diff_file.write_text(diff_text, encoding="utf-8")
+            self.assertEqual(ra_context.main(["diff-summary", str(diff_file)]), 0)
+            self.assertEqual(ra_context.main(["diff-summary", str(Path(tmp) / "nope.diff")]), 1)
+
+    def test_memory_compact_and_sync_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "mem.db"
+            handoff = Path(tmp) / "handoff.json"
+            self.assertEqual(
+                asyncio.run(ra_memory.sync_from_handoff_async(handoff_path=handoff, db_path=db)),
+                0,
+            )
+            handoff.write_text(
+                json.dumps(
+                    {
+                        "bound_repo": "owner/repo",
+                        "decisions": ["Use stdlib only", "", "Cache router responses"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            synced = asyncio.run(
+                ra_memory.sync_from_handoff_async(handoff_path=handoff, db_path=db)
+            )
+            self.assertEqual(synced, 3)
+            self.assertEqual(
+                ra_memory.main(["--db", str(db), "sync-handoff", "--handoff", str(handoff)]),
+                0,
+            )
+            self.assertEqual(
+                ra_memory.main(["--db", str(db), "compact", "--keep", "1"]),
+                0,
+            )
+            remaining = asyncio.run(ra_memory.search_memory_async("", limit=10, db_path=db))
+            self.assertEqual(len(remaining), 1)
+            self.assertEqual(
+                asyncio.run(ra_memory.compact_memory_async(keep=5, db_path=db)),
+                0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

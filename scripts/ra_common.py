@@ -12,6 +12,7 @@ import re
 import sqlite3
 import stat
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -85,6 +86,24 @@ class RaTimeoutError(RaError):
 def redact_secrets(text: str) -> str:
     """Replace any recognized secret or bearer token with [REDACTED]."""
     return SECRET_PAT.sub(REDACTED, text)
+
+
+def estimate_tokens(text: str) -> int:
+    """Deterministic ~4-chars-per-token upper estimate shared across Ra.ai."""
+    return (len(text) + 3) // 4
+
+
+def truncate_middle(text: str, max_chars: int = 800) -> str:
+    """Keep the head and tail of long text while dropping repetitive middle content."""
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    marker = "\n...[truncated]...\n"
+    if max_chars <= len(marker) + 2:
+        return text[:max_chars]
+    budget = max_chars - len(marker)
+    head = budget // 2
+    tail = budget - head
+    return f"{text[:head]}{marker}{text[-tail:]}"
 
 
 class RedactingFilter(logging.Filter):
@@ -284,9 +303,17 @@ async def write_json_atomic_async(path: Path, data: Any) -> None:
 
     def _atomic_write() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(serialized, encoding="utf-8")
-        os.replace(tmp, path)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_file.write(serialized)
+            tmp_path = Path(tmp_file.name)
+        os.replace(tmp_path, path)
 
     await asyncio.to_thread(_atomic_write)
 

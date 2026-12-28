@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import sys
 import time
@@ -17,6 +18,7 @@ if __package__ in {None, ""}:
 
 import ra_common
 from ra_common import (
+    HANDOFF_DEFAULT,
     REPO_ROOT,
     HttpResponse,
     RaConfigError,
@@ -24,12 +26,15 @@ from ra_common import (
     RaTimeoutError,
     RetryPolicy,
     detect_host_ram_gib,
+    estimate_tokens,
     get_logger,
     http_request_async,
     load_env_with_defaults,
+    read_handoff_async,
     read_json_async,
     read_text_async,
     retry_async,
+    write_handoff_async,
     write_json_atomic_async,
 )
 
@@ -54,6 +59,10 @@ COOLDOWN_QUOTA_SECS = 300.0
 COOLDOWN_TRANSIENT_SECS = 120.0
 COOLDOWN_RETIRED_MODEL_SECS = 86400.0
 DEFAULT_HEALTH_PATH = REPO_ROOT / ".ra" / "provider_health.json"
+DEFAULT_CACHE_PATH = REPO_ROOT / ".ra" / "router_cache.json"
+DEFAULT_METRICS_PATH = REPO_ROOT / ".ra" / "metrics.json"
+DEFAULT_CACHE_TTL_SECS = 3600.0
+MAX_CACHE_ENTRIES = 64
 
 
 def _resolve_thinking_mode(
@@ -187,7 +196,7 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="mistral-small-latest",
         fallback_models=("mistral-medium-latest",),
         signup_url="https://console.mistral.ai/api-keys",
-        notes="Free API tier on La Plateforme (replaces retired devstral-* endpoints).",
+        notes="Free API tier on La Plateforme.",
     ),
     "openrouter": ProviderSpec(
         name="openrouter",
@@ -758,6 +767,115 @@ async def _try_provider_models_async(
     return None, errors, last_cat, last_cd
 
 
+def _cache_key(
+    prompt: str,
+    system: str,
+    provider: str | None,
+    model: str | None,
+    max_tokens: int,
+    thinking: str,
+) -> str:
+    """Compute a deterministic SHA-256 key for a router request."""
+    raw = json.dumps(
+        {
+            "prompt": prompt,
+            "system": system,
+            "provider": provider or "",
+            "model": model or "",
+            "max_tokens": max_tokens,
+            "thinking": thinking,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _has_secret(text: str) -> bool:
+    return bool(ra_common.SECRET_PAT.search(text))
+
+
+async def load_cache_async(cache_path: Path = DEFAULT_CACHE_PATH) -> dict[str, Any]:
+    """Load persisted router response cache, returning empty dict on missing/corrupt data."""
+    if not cache_path.is_file():
+        return {}
+    try:
+        data = await read_json_async(cache_path)
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def save_cache_entry_async(
+    key: str,
+    result: dict[str, Any],
+    *,
+    cache_path: Path = DEFAULT_CACHE_PATH,
+    ttl_seconds: float = DEFAULT_CACHE_TTL_SECS,
+) -> bool:
+    """Persist a non-secret response in the local cache with TTL pruning and bounded size."""
+    text = str(result.get("text") or "")
+    if not text or _has_secret(text):
+        return False
+    now = time.time()
+    cache = await load_cache_async(cache_path)
+    pruned: dict[str, Any] = {}
+    for k, entry in cache.items():
+        if isinstance(entry, dict) and float(entry.get("expires_at", 0.0)) > now:
+            pruned[k] = entry
+    pruned[key] = {
+        "provider": str(result.get("provider") or ""),
+        "model": str(result.get("model") or ""),
+        "text": text,
+        "truncated": bool(result.get("truncated", False)),
+        "cached_at": now,
+        "expires_at": now + max(1.0, float(ttl_seconds)),
+    }
+    if len(pruned) > MAX_CACHE_ENTRIES:
+        ordered = sorted(
+            pruned.items(),
+            key=lambda item: float(item[1].get("cached_at", 0.0)),
+            reverse=True,
+        )[:MAX_CACHE_ENTRIES]
+        pruned = dict(ordered)
+    await write_json_atomic_async(cache_path, pruned)
+    return True
+
+
+async def load_metrics_async(metrics_path: Path = DEFAULT_METRICS_PATH) -> dict[str, int]:
+    """Load lightweight router efficiency telemetry."""
+    defaults = {"cache_hits": 0, "cache_misses": 0, "failovers": 0, "est_tokens_saved": 0}
+    if not metrics_path.is_file():
+        return defaults
+    try:
+        data = await read_json_async(metrics_path)
+    except (OSError, json.JSONDecodeError):
+        return defaults
+    if not isinstance(data, dict):
+        return defaults
+    return {k: int(data.get(k, 0)) for k in defaults}
+
+
+async def record_metrics_async(
+    *,
+    cache_hit: bool = False,
+    failover: bool = False,
+    tokens_saved: int = 0,
+    metrics_path: Path = DEFAULT_METRICS_PATH,
+) -> dict[str, int]:
+    """Update local router efficiency counters atomically."""
+    metrics = await load_metrics_async(metrics_path)
+    if cache_hit:
+        metrics["cache_hits"] += 1
+        metrics["est_tokens_saved"] += max(0, int(tokens_saved))
+    else:
+        metrics["cache_misses"] += 1
+    if failover:
+        metrics["failovers"] += 1
+    await write_json_atomic_async(metrics_path, metrics)
+    return metrics
+
+
 async def route_prompt_async(
     prompt: str,
     *,
@@ -771,8 +889,34 @@ async def route_prompt_async(
     health_path: Path = DEFAULT_HEALTH_PATH,
     thinking: str = DEFAULT_THINKING_MODE,
     is_parallel: bool = False,
+    use_cache: bool = True,
+    cache_path: Path = DEFAULT_CACHE_PATH,
+    metrics_path: Path = DEFAULT_METRICS_PATH,
 ) -> dict[str, Any]:
-    """Try active providers in configured order with model fallback and self-healing."""
+    """Try active providers in configured order with caching, model fallback, and self-healing."""
+    safe_cache = use_cache and not _has_secret(prompt) and not _has_secret(system)
+    key = (
+        _cache_key(prompt, system, provider, model, max_tokens, thinking)
+        if safe_cache
+        else ""
+    )
+    if safe_cache:
+        cache = await load_cache_async(cache_path)
+        entry = cache.get(key)
+        if isinstance(entry, dict) and float(entry.get("expires_at", 0.0)) > time.time():
+            text = str(entry.get("text") or "")
+            saved = estimate_tokens(prompt + system + text)
+            await record_metrics_async(
+                cache_hit=True, tokens_saved=saved, metrics_path=metrics_path
+            )
+            return {
+                "provider": str(entry.get("provider") or ""),
+                "model": str(entry.get("model") or ""),
+                "text": text,
+                "truncated": bool(entry.get("truncated", False)),
+                "cached": True,
+            }
+
     effective_env = env if env is not None else load_env_with_defaults()
     health = await load_health_async(health_path)
     candidates = resolve_candidate_providers(
@@ -785,7 +929,7 @@ async def route_prompt_async(
         raise RaProviderError("No configured providers available. Run scripts/ra_setup.py.")
 
     all_errors: list[str] = []
-    for name in candidates:
+    for failed_providers, name in enumerate(candidates):
         spec = PROVIDERS[name]
         res, errs, last_cat, last_cd = await _try_provider_models_async(
             spec,
@@ -801,7 +945,16 @@ async def route_prompt_async(
             is_parallel=is_parallel,
         )
         if res is not None:
-            return res
+            res_out = dict(res)
+            res_out["cached"] = False
+            if safe_cache:
+                await save_cache_entry_async(key, res_out, cache_path=cache_path)
+            await record_metrics_async(
+                cache_hit=False,
+                failover=failed_providers > 0,
+                metrics_path=metrics_path,
+            )
+            return res_out
         all_errors.extend(errs)
         await record_cooldown_async(
             name,
@@ -961,6 +1114,13 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--reset-health", action="store_true", help="Clear provider cooldown state")
     parser.add_argument("--parallel-tasks", default="", help="JSON file of bounded parallel tasks")
     parser.add_argument("--max-workers", type=int, default=MAX_PARALLEL_HELPERS)
+    parser.add_argument("--no-cache", action="store_true", help="Bypass local response cache")
+    parser.add_argument("--stats", action="store_true", help="Print local efficiency telemetry")
+    parser.add_argument(
+        "--handoff",
+        action="store_true",
+        help="Write compact last_router_result summary to .ra/handoff.json",
+    )
     return parser
 
 
@@ -983,6 +1143,13 @@ async def _async_main(argv: list[str] | None = None) -> int:
     if args.reset_health:
         await clear_provider_health_async()
         print("Cleared provider cooldown health state.")
+        return 0
+
+    if args.stats:
+        metrics = await load_metrics_async()
+        cache = await load_cache_async()
+        payload = {**metrics, "cache_entries": len(cache)}
+        print(json.dumps(payload, indent=2))
         return 0
 
     if args.list_providers:
@@ -1069,11 +1236,24 @@ async def _async_main(argv: list[str] | None = None) -> int:
                 timeout=args.timeout,
                 config_data=cfg,
                 thinking=args.thinking,
+                use_cache=not args.no_cache,
             )
             results.append(res)
     except (RaProviderError, RaTimeoutError, RaConfigError) as exc:
         print(f"ERROR: {ra_common.redact_secrets(str(exc))}", file=sys.stderr)
         return 1
+
+    if args.handoff and results:
+        last = results[-1]
+        handoff = await read_handoff_async(HANDOFF_DEFAULT)
+        handoff["last_router_result"] = {
+            "provider": str(last.get("provider") or ""),
+            "model": str(last.get("model") or ""),
+            "thinking": args.thinking,
+            "cached": bool(last.get("cached", False)),
+            "summary": ra_common.redact_secrets(str(last.get("text") or ""))[:240],
+        }
+        await write_handoff_async(handoff, HANDOFF_DEFAULT)
 
     if args.as_json:
         output: Any = results[0] if len(results) == 1 else {"chunks": results}

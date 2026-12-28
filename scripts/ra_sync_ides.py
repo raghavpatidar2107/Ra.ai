@@ -13,7 +13,14 @@ from typing import Any
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ra_common import REPO_ROOT, RaConfigError, read_json_async, read_text_async, write_text_async
+from ra_common import (
+    REPO_ROOT,
+    RaConfigError,
+    estimate_tokens,
+    read_json_async,
+    read_text_async,
+    write_text_async,
+)
 
 DEFAULT_BUDGET_TOKENS = 20000
 MAX_AGENTS_MD_LINES = 45
@@ -35,11 +42,6 @@ CODEX_SANDBOX_BY_ROLE: dict[str, str] = {
     "ra-researcher": "read-only",
     "ra-verifier": "read-only",
 }
-
-
-def estimate_tokens(text: str) -> int:
-    """Deterministic ~4-chars-per-token upper estimate."""
-    return (len(text) + 3) // 4
 
 
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
