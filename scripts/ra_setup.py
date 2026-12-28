@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import os
 import re
 import sys
@@ -23,6 +24,7 @@ from ra_common import (
     REPO_ROOT,
     read_env_file,
     read_handoff_async,
+    remove_env_keys,
     write_env_file,
     write_handoff_async,
 )
@@ -183,24 +185,142 @@ async def run_setup_wizard_async(
     }
 
 
+def _resolve_provider_name(raw: str) -> str | None:
+    clean = raw.strip().lower()
+    if clean == "gemini":
+        clean = "google"
+    if clean in CLOUD_CATALOG:
+        return clean
+    return None
+
+
+def _sync_provider_order(env_file: Path, max_apis: int) -> list[str]:
+    merged = dict(read_env_file(env_file))
+    active = detect_configured_providers(merged)
+    if active:
+        write_env_file(
+            env_file,
+            {
+                "RA_PROVIDER_ORDER": ",".join(active),
+                "RA_MAX_PROVIDERS": str(max(max_apis, len(active))),
+            },
+        )
+    else:
+        remove_env_keys(env_file, ["RA_PROVIDER_ORDER"])
+    return active
+
+
+def list_keys_lines(env: dict[str, str], max_apis: int = DEFAULT_MAX_APIS) -> list[str]:
+    """Return user-facing active/not-set key lines without exposing secrets or internals."""
+    active = detect_configured_providers(env)
+    lines = list(format_key_notice(active, max_apis=max_apis))
+    for name in CLOUD_CATALOG:
+        label = PROVIDER_DISPLAY_NAMES.get(name, name.title())
+        status = "active" if name in active else "not set"
+        lines.append(f"- {label}: {status}")
+    return lines
+
+
+def set_provider_key(
+    provider: str,
+    env_file: Path,
+    *,
+    max_apis: int = DEFAULT_MAX_APIS,
+    secret_fn: Callable[[str], str] | None = None,
+    input_fn: Callable[[str], str] | None = None,
+    output_fn: Callable[[str], None] = print,
+) -> int:
+    """Add or update an AI provider key securely via masked input."""
+    name = _resolve_provider_name(provider)
+    if name is None:
+        choices = ", ".join(PROVIDER_DISPLAY_NAMES.get(p, p) for p in CLOUD_CATALOG)
+        output_fn(f"Unknown provider '{provider}'. Choose one of: {choices}")
+        return 1
+    spec = ra_router.PROVIDERS[name]
+    label = PROVIDER_DISPLAY_NAMES.get(name, name.title())
+    prompt_secret = secret_fn or getpass.getpass
+    prompt_input = input_fn or input
+    value = prompt_secret(f"Enter {label} key (hidden input): ").strip()
+    if not value:
+        output_fn("No key entered; nothing changed.")
+        return 1
+    updates: dict[str, str] = {spec.env_key: value}
+    if spec.extra_env_key:
+        extra = prompt_input(f"Enter {label} account ID: ").strip()
+        if not extra:
+            output_fn("Account ID is required; nothing changed.")
+            return 1
+        updates[spec.extra_env_key] = extra
+    existed = bool(read_env_file(env_file).get(spec.env_key, "").strip())
+    write_env_file(env_file, updates)
+    _sync_provider_order(env_file, max_apis)
+    action = "updated" if existed else "added"
+    output_fn(f"{label} key {action}. Any key can be changed or turned off in Settings.")
+    return 0
+
+
+def remove_provider_key(
+    provider: str,
+    env_file: Path,
+    *,
+    max_apis: int = DEFAULT_MAX_APIS,
+    output_fn: Callable[[str], None] = print,
+) -> int:
+    """Remove an AI provider key (and optional companion ID) from local settings."""
+    name = _resolve_provider_name(provider)
+    if name is None:
+        choices = ", ".join(PROVIDER_DISPLAY_NAMES.get(p, p) for p in CLOUD_CATALOG)
+        output_fn(f"Unknown provider '{provider}'. Choose one of: {choices}")
+        return 1
+    spec = ra_router.PROVIDERS[name]
+    label = PROVIDER_DISPLAY_NAMES.get(name, name.title())
+    keys_to_remove = [spec.env_key]
+    if spec.extra_env_key:
+        keys_to_remove.append(spec.extra_env_key)
+    removed = remove_env_keys(env_file, keys_to_remove)
+    _sync_provider_order(env_file, max_apis)
+    if removed:
+        output_fn(f"{label} key removed.")
+    else:
+        output_fn(f"{label} key was not set.")
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Ra.ai automatic onboarding")
+    parser = argparse.ArgumentParser(description="Ra.ai automatic onboarding and key manager")
     parser.add_argument("--root", default=str(REPO_ROOT))
     parser.add_argument("--env-file", default="")
     parser.add_argument("--max-apis", type=int, default=DEFAULT_MAX_APIS)
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument("--with-clis", action="store_true")
     parser.add_argument("--bind-repo", default="")
+    parser.add_argument("--list-keys", action="store_true")
+    parser.add_argument("--set-key", default="")
+    parser.add_argument("--remove-key", default="")
     return parser
 
 
 async def _async_main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    env_path = Path(args.env_file).resolve() if args.env_file else None
+    root = Path(args.root).resolve()
+    env_path = Path(args.env_file).resolve() if args.env_file else root / ".env"
+    max_apis = max(1, args.max_apis)
+
+    if args.list_keys:
+        merged = dict(read_env_file(env_path))
+        merged.update(os.environ)
+        for line in list_keys_lines(merged, max_apis=max_apis):
+            print(line)
+        return 0
+    if args.set_key:
+        return set_provider_key(args.set_key, env_path, max_apis=max_apis)
+    if args.remove_key:
+        return remove_provider_key(args.remove_key, env_path, max_apis=max_apis)
+
     await run_setup_wizard_async(
-        root=Path(args.root).resolve(),
+        root=root,
         env_file=env_path,
-        max_apis=max(1, args.max_apis),
+        max_apis=max_apis,
         non_interactive=args.non_interactive,
         with_clis=args.with_clis,
         repo_message=args.bind_repo,

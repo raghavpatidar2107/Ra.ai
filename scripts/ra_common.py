@@ -229,6 +229,32 @@ def write_env_file(path: Path, updates: Mapping[str, str]) -> None:
         os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
 
 
+def remove_env_keys(path: Path, keys: Sequence[str]) -> list[str]:
+    """Remove specified keys from a .env file while preserving comments and chmod 600."""
+    if not path.is_file() or not keys:
+        return []
+    targets = set(keys)
+    removed: list[str] = []
+    new_lines: list[str] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            new_lines.append(line)
+            continue
+        candidate = stripped[7:].strip() if stripped.startswith("export ") else stripped
+        key = candidate.split("=", 1)[0].strip()
+        if key in targets:
+            removed.append(key)
+        else:
+            new_lines.append(line)
+    if removed:
+        content = "\n".join(new_lines) + ("\n" if new_lines else "")
+        path.write_text(content, encoding="utf-8")
+        if os.name == "posix":
+            os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    return removed
+
+
 def load_env_with_defaults(env_path: Path | None = None) -> dict[str, str]:
     """Merge .env values underneath os.environ (process env takes precedence)."""
     path = env_path if env_path is not None else REPO_ROOT / ".env"

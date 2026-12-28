@@ -174,6 +174,114 @@ class TestSetup(unittest.TestCase):
 
         self.assertEqual(ra_setup.main(["--non-interactive"]), 0)
 
+    def test_manage_keys_add_change_remove_and_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            out: list[str] = []
+
+            # Add new key (using 'gemini' alias -> google)
+            rc = ra_setup.set_provider_key(
+                "gemini",
+                env_file,
+                secret_fn=lambda _: "fake-gem-1",
+                output_fn=out.append,
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn("Gemini key added.", out[-1])
+            self.assertEqual(ra_common.read_env_file(env_file)["GEMINI_API_KEY"], "fake-gem-1")
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(env_file.stat().st_mode), 0o600)
+
+            # Change/update existing key
+            rc = ra_setup.set_provider_key(
+                "google",
+                env_file,
+                secret_fn=lambda _: "fake-gem-2",
+                output_fn=out.append,
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn("Gemini key updated.", out[-1])
+            self.assertEqual(ra_common.read_env_file(env_file)["GEMINI_API_KEY"], "fake-gem-2")
+
+            # Cloudflare companion account ID + missing companion ID branch
+            rc = ra_setup.set_provider_key(
+                "cloudflare",
+                env_file,
+                secret_fn=lambda _: "fake-cf",
+                input_fn=lambda _: "",
+                output_fn=out.append,
+            )
+            self.assertEqual(rc, 1)
+            rc = ra_setup.set_provider_key(
+                "cloudflare",
+                env_file,
+                secret_fn=lambda _: "fake-cf",
+                input_fn=lambda _: "acct-99",
+                output_fn=out.append,
+            )
+            self.assertEqual(rc, 0)
+            saved = ra_common.read_env_file(env_file)
+            self.assertEqual(saved["CLOUDFLARE_ACCOUNT_ID"], "acct-99")
+
+            # Empty key & unknown provider
+            self.assertEqual(
+                ra_setup.set_provider_key(
+                    "nvidia", env_file, secret_fn=lambda _: "   ", output_fn=out.append
+                ),
+                1,
+            )
+            self.assertEqual(
+                ra_setup.set_provider_key(
+                    "nope", env_file, secret_fn=lambda _: "x", output_fn=out.append
+                ),
+                1,
+            )
+            self.assertEqual(
+                ra_setup.remove_provider_key("nope", env_file, output_fn=out.append),
+                1,
+            )
+
+            # List keys (no secrets, no internal names)
+            listing = ra_setup.list_keys_lines(saved, max_apis=5)
+            self.assertTrue(any("Gemini: active" in ln for ln in listing))
+            self.assertTrue(any("Cloudflare: active" in ln for ln in listing))
+            self.assertTrue(any("Groq: not set" in ln for ln in listing))
+            self.assertFalse(any("fake-gem-2" in ln for ln in listing))
+            self._assert_no_internals(listing)
+
+            # Remove keys + verify companion ID & RA_PROVIDER_ORDER cleanup
+            self.assertEqual(
+                ra_setup.remove_provider_key("cloudflare", env_file, output_fn=out.append),
+                0,
+            )
+            self.assertNotIn("CLOUDFLARE_ACCOUNT_ID", ra_common.read_env_file(env_file))
+            self.assertEqual(
+                ra_setup.remove_provider_key("gemini", env_file, output_fn=out.append),
+                0,
+            )
+            self.assertNotIn("RA_PROVIDER_ORDER", ra_common.read_env_file(env_file))
+            self.assertEqual(
+                ra_setup.remove_provider_key("gemini", env_file, output_fn=out.append),
+                0,
+            )
+            self.assertIn("was not set", out[-1])
+            self._assert_no_internals(out)
+
+            # CLI flags
+            with patch.object(ra_setup.getpass, "getpass", return_value="fake-groq"):
+                self.assertEqual(
+                    ra_setup.main(["--env-file", str(env_file), "--set-key", "groq"]),
+                    0,
+                )
+            self.assertEqual(
+                ra_setup.main(["--env-file", str(env_file), "--list-keys"]),
+                0,
+            )
+            self.assertEqual(
+                ra_setup.main(["--env-file", str(env_file), "--remove-key", "groq"]),
+                0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

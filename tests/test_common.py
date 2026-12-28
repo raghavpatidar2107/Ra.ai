@@ -145,6 +145,14 @@ class TestCommon(unittest.TestCase):
             loaded = ra_common.load_env_with_defaults(env_path)
             self.assertEqual(loaded["NEW"], "hello")
 
+            removed = ra_common.remove_env_keys(env_path, ["OLD", "MISSING"])
+            self.assertEqual(removed, ["OLD"])
+            after = ra_common.read_env_file(env_path)
+            self.assertNotIn("OLD", after)
+            self.assertEqual(after["NEW"], "hello")
+            self.assertIn("# comment", env_path.read_text(encoding="utf-8"))
+            self.assertEqual(ra_common.remove_env_keys(Path(tmp) / "nope", ["X"]), [])
+
     def test_async_fs_json_http_sqlite_subprocess(self) -> None:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _LoopbackHandler)
         port = server.server_address[1]

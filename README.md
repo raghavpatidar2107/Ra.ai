@@ -87,6 +87,18 @@ python3 scripts/ra_module.py list
 python3 scripts/ra_sync_ides.py
 ```
 
+## Managing Keys After Install
+
+After the one-time install, you can add, change, remove, or view your keys anytime (input is masked and never echoed):
+
+```bash
+python3 scripts/ra_setup.py --list-keys
+python3 scripts/ra_setup.py --set-key gemini      # add or change a key
+python3 scripts/ra_setup.py --remove-key gemini   # remove a key
+```
+
+You can also add, update, or turn off keys anytime in **Settings** (`Environment / Network Secrets`).
+
 ## Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System map, Mermaid graphs, failover pool & 4-IDE sync
