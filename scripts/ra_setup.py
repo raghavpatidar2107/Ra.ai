@@ -243,9 +243,14 @@ def set_provider_key(
         updates[spec.extra_env_key] = extra
     existed = bool(read_env_file(env_file).get(spec.env_key, "").strip())
     write_env_file(env_file, updates)
-    _sync_provider_order(env_file, max_apis)
+    active = _sync_provider_order(env_file, max_apis)
+    merged = dict(read_env_file(env_file))
+    merged.update(os.environ)
+    effective_active = detect_configured_providers(merged) or active
     action = "updated" if existed else "added"
-    output_fn(f"{label} key {action}. Any key can be changed or turned off in Settings.")
+    output_fn(f"{label} key {action}.")
+    for line in format_key_notice(effective_active, max_apis=max_apis):
+        output_fn(line)
     return 0
 
 
@@ -273,6 +278,11 @@ def remove_provider_key(
         output_fn(f"{label} key removed.")
     else:
         output_fn(f"{label} key was not set.")
+    merged = dict(read_env_file(env_file))
+    merged.update(os.environ)
+    effective_active = detect_configured_providers(merged)
+    for line in format_key_notice(effective_active, max_apis=max_apis):
+        output_fn(line)
     return 0
 
 

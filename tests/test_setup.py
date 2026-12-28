@@ -187,12 +187,16 @@ class TestSetup(unittest.TestCase):
                 output_fn=out.append,
             )
             self.assertEqual(rc, 0)
-            self.assertIn("Gemini key added.", out[-1])
+            self.assertIn("Gemini key added.", out)
+            self.assertEqual(out[-1], ra_setup.MANAGE_KEYS_LINE)
+            self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, out)
+            self.assertNotIn("turned off in Settings", "\n".join(out))
             self.assertEqual(ra_common.read_env_file(env_file)["GEMINI_API_KEY"], "fake-gem-1")
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(env_file.stat().st_mode), 0o600)
 
             # Change/update existing key
+            out.clear()
             rc = ra_setup.set_provider_key(
                 "google",
                 env_file,
@@ -200,7 +204,9 @@ class TestSetup(unittest.TestCase):
                 output_fn=out.append,
             )
             self.assertEqual(rc, 0)
-            self.assertIn("Gemini key updated.", out[-1])
+            self.assertIn("Gemini key updated.", out)
+            self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, out)
+            self.assertEqual(out[-1], ra_setup.MANAGE_KEYS_LINE)
             self.assertEqual(ra_common.read_env_file(env_file)["GEMINI_API_KEY"], "fake-gem-2")
 
             # Cloudflare companion account ID + missing companion ID branch
@@ -249,7 +255,7 @@ class TestSetup(unittest.TestCase):
             self.assertFalse(any("fake-gem-2" in ln for ln in listing))
             self._assert_no_internals(listing)
 
-            # Remove keys + verify companion ID & RA_PROVIDER_ORDER cleanup
+            # Remove keys + verify companion ID & RA_PROVIDER_ORDER cleanup + notice
             self.assertEqual(
                 ra_setup.remove_provider_key("cloudflare", env_file, output_fn=out.append),
                 0,
@@ -260,11 +266,13 @@ class TestSetup(unittest.TestCase):
                 0,
             )
             self.assertNotIn("RA_PROVIDER_ORDER", ra_common.read_env_file(env_file))
+            out.clear()
             self.assertEqual(
                 ra_setup.remove_provider_key("gemini", env_file, output_fn=out.append),
                 0,
             )
-            self.assertIn("was not set", out[-1])
+            self.assertIn("Gemini key was not set.", out)
+            self.assertEqual(out[-1], ra_setup.MANAGE_KEYS_LINE)
             self._assert_no_internals(out)
 
             # CLI flags
