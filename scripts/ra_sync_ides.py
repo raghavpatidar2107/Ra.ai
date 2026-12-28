@@ -110,17 +110,17 @@ def _render_agents_md(manifest: dict[str, Any]) -> str:
         "- **Identity:** Operate as `ra-boss` inside `Ra.ai` "
         "(modular, cross-device, token-lean orchestration).",
         "- **Lean Context First:** Run `python3 scripts/ra_context.py "
-        "outline|slice|compress-log|compress-json` before full reads.",
-        "- **Offload Heavy Work:** Send bulk analysis and logs to "
-        "`python3 scripts/ra_router.py --chunk-lines 40` "
-        "(10-provider failover pool; bounded 2-4 `--parallel-tasks` only when independent).",
+        "pack|stats|outline|slice|compress-log|compress-json|diff-summary` before full reads.",
+        "- **Offload Heavy Work:** Route chunks via `python3 scripts/ra_router.py "
+        "--chunk-lines 40` (10-provider failover, SHA-256 cache, `--thinking`, `--handoff`, "
+        "`--stats`; bounded 2-4 `--parallel-tasks` only when independent).",
         "- **Iterative Coding:** Use `fcc-claude` when `http://127.0.0.1:8082/admin` "
         "is HTTP 200, else `ra-builder`.",
         f"- **Progressive Skills:** Load 1-3 skills per task from `.agents/skills/` ({skills}).",
         "- **On-Demand Modules:** Match/install OSI packs only on approval "
         "via `python3 scripts/ra_module.py`.",
-        "- **Memory & Handoff:** Store decisions in `.ra/memory.db` and "
-        "pass compact state via `.ra/handoff.json`.",
+        "- **Memory & Handoff:** Persist decisions in `.ra/memory.db` "
+        "(`ra_memory.py sync-handoff|search|compact`) and pass state via `.ra/handoff.json`.",
         "- **Security & Honesty:** Never print/commit secrets, never claim unlimited free "
         "tokens, never use anti-bot/ToS-bypass tools, never skip verification.",
         "- **Loop:** `DEFINE -> PLAN -> BIND -> BUILD -> VERIFY -> GOLDFISH AUDIT`.",
@@ -136,8 +136,9 @@ def _render_claude_md() -> str:
         "- Native subagents: `.claude/agents/ra-*.md`\n"
         "- Native slash skills: `.claude/skills/ra-*/SKILL.md`\n"
         "- MCP config: `.mcp.json` (disabled by default)\n"
-        "- Context, memory & offload: `scripts/ra_context.py`, `scripts/ra_memory.py`, "
-        "`scripts/ra_router.py`\n"
+        "- Tools: `scripts/ra_context.py` (`pack|diff-summary`), "
+        "`scripts/ra_memory.py` (`sync-handoff|compact`), "
+        "`scripts/ra_router.py` (`--thinking|--handoff|--stats`)\n"
         "- Handoff state: `.ra/handoff.json`\n"
     )
 
@@ -149,10 +150,10 @@ def _render_cursor_mdc() -> str:
         "alwaysApply: true\n"
         "---\n\n"
         "Follow `AGENTS.md` (single source of truth in `core/`):\n"
-        "- Run `python3 scripts/ra_context.py` before reading large files.\n"
-        "- Offload bulk chunks/logs to `python3 scripts/ra_router.py`.\n"
+        "- Run `python3 scripts/ra_context.py pack|outline|slice` before reading large files.\n"
+        "- Offload bulk chunks/logs to `python3 scripts/ra_router.py` (cache + `--handoff`).\n"
         "- Use `.cursor/agents/ra-*.md` and `.agents/skills/ra-*/SKILL.md` (1-3 per task).\n"
-        "- Persist decisions in `.ra/memory.db` and handoffs in `.ra/handoff.json`.\n"
+        "- Sync decisions via `ra_memory.py sync-handoff|compact` and `.ra/handoff.json`.\n"
         "- Never print/commit secrets or skip real verification.\n"
     )
 
@@ -244,17 +245,69 @@ async def sync_ides_async(root: Path = REPO_ROOT) -> dict[str, Any]:
     }
 
 
+async def check_ides_sync_async(root: Path = REPO_ROOT) -> list[str]:
+    """Check whether all 4 IDE targets match core/ byte-for-byte without writing."""
+    core_dir = root / "core"
+    manifest_path = core_dir / "manifest.json"
+    if not manifest_path.is_file():
+        raise RaConfigError(f"Missing manifest: {manifest_path}")
+    manifest: dict[str, Any] = await read_json_async(manifest_path)
+    mcp_json = json.dumps(_render_mcp_config(), indent=2) + "\n"
+    expected: dict[Path, str] = {
+        root / "AGENTS.md": _render_agents_md(manifest),
+        root / "CLAUDE.md": _render_claude_md(),
+        root / ".mcp.json": mcp_json,
+        root / ".agents" / "mcp_config.json": mcp_json,
+        root / ".cursor" / "rules" / "ra-ai.mdc": _render_cursor_mdc(),
+    }
+    for agent_name in manifest.get("agents", []):
+        name = str(agent_name)
+        src = core_dir / "agents" / f"{name}.md"
+        if not src.is_file():
+            raise RaConfigError(f"Missing core agent file: {src}")
+        raw = await read_text_async(src)
+        expected[root / ".agents" / "agents" / f"{name}.md"] = _render_antigravity_agent(name, raw)
+        expected[root / ".claude" / "agents" / f"{name}.md"] = _render_claude_agent(name, raw)
+        expected[root / ".cursor" / "agents" / f"{name}.md"] = _render_cursor_agent(name, raw)
+        expected[root / ".codex" / "agents" / f"{name}.toml"] = _render_codex_agent_toml(name, raw)
+    for skill_name in manifest.get("skills", []):
+        name = str(skill_name)
+        src = core_dir / "skills" / name / "SKILL.md"
+        if not src.is_file():
+            raise RaConfigError(f"Missing core skill file: {src}")
+        raw = await read_text_async(src)
+        expected[root / ".agents" / "skills" / name / "SKILL.md"] = raw
+        expected[root / ".claude" / "skills" / name / "SKILL.md"] = raw
+
+    drifted: list[str] = []
+    for target, content in expected.items():
+        if not target.is_file() or (await read_text_async(target)) != content:
+            drifted.append(str(target.relative_to(root)))
+    return drifted
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Ra.ai 4-IDE native adapter sync")
     parser.add_argument("--root", default=str(REPO_ROOT), help="Repository root directory")
+    parser.add_argument("--check", action="store_true", help="Verify sync without writing files")
     parser.add_argument("--json", action="store_true", dest="as_json")
     return parser
 
 
 async def _async_main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    root = Path(args.root).resolve()
     try:
-        report = await sync_ides_async(Path(args.root).resolve())
+        if args.check:
+            drifted = await check_ides_sync_async(root)
+            if args.as_json:
+                print(json.dumps({"ok": not drifted, "drifted": drifted}, indent=2))
+            elif drifted:
+                print("DRIFT: " + ", ".join(drifted), file=sys.stderr)
+            else:
+                print("OK: all 4 IDE targets match core/")
+            return 0 if not drifted else 1
+        report = await sync_ides_async(root)
     except RaConfigError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

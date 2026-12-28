@@ -216,6 +216,40 @@ class TestModulesAndSync(unittest.TestCase):
 
         self.assertEqual(ra_sync_ides.main(["--root", str(REPO_ROOT), "--json"]), 0)
         self.assertEqual(ra_sync_ides.main(["--root", str(REPO_ROOT)]), 0)
+        self.assertEqual(ra_sync_ides.main(["--root", str(REPO_ROOT), "--check"]), 0)
+        self.assertEqual(ra_sync_ides.main(["--root", str(REPO_ROOT), "--check", "--json"]), 0)
+
+        with tempfile.TemporaryDirectory() as tmp2:
+            drift_root = Path(tmp2)
+            with self.assertRaises(ra_common.RaConfigError):
+                asyncio.run(ra_sync_ides.check_ides_sync_async(drift_root))
+            (drift_root / "core" / "agents").mkdir(parents=True)
+            (drift_root / "core" / "skills" / "s1").mkdir(parents=True)
+            (drift_root / "core" / "agents" / "a1.md").write_text(
+                "---\nname: a1\ndescription: d\n---\nbody",
+                encoding="utf-8",
+            )
+            (drift_root / "core" / "skills" / "s1" / "SKILL.md").write_text(
+                "skill body",
+                encoding="utf-8",
+            )
+            (drift_root / "core" / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "version": "1.0.0",
+                        "customization_token_budget": 20000,
+                        "agents": ["a1"],
+                        "skills": ["s1"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            asyncio.run(ra_sync_ides.sync_ides_async(drift_root))
+            self.assertEqual(asyncio.run(ra_sync_ides.check_ides_sync_async(drift_root)), [])
+            (drift_root / "AGENTS.md").write_text("tampered\n", encoding="utf-8")
+            drifted = asyncio.run(ra_sync_ides.check_ides_sync_async(drift_root))
+            self.assertIn("AGENTS.md", drifted)
+            self.assertEqual(ra_sync_ides.main(["--root", str(drift_root), "--check"]), 1)
 
 
 if __name__ == "__main__":

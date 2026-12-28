@@ -84,23 +84,25 @@ python3 scripts/ra_setup.py
 python3 scripts/ra_setup.py --non-interactive
 python3 scripts/ra_setup.py --with-clis
 python3 scripts/ra_sync_ides.py
+python3 scripts/ra_sync_ides.py --check
 
 # Route prompts, tune thinking, run parallel helpers, inspect cache stats
 python3 scripts/ra_router.py --list-providers
 python3 scripts/ra_router.py --prompt "Reply with OK"
 python3 scripts/ra_router.py --prompt "Reply with OK" --no-cache --handoff
 python3 scripts/ra_router.py --thinking auto|off|low|medium|high --prompt "Design an API schema"
-python3 scripts/ra_router.py --parallel-tasks tasks.json --max-workers 4 --thinking off
+python3 scripts/ra_router.py --parallel-tasks tasks.json --max-workers 4 --thinking off --handoff
 python3 scripts/ra_router.py --stats
 python3 scripts/ra_router.py --reset-health
 
-# Save tokens locally before reading or sending files
+# Save tokens locally before reading or sending files (supports '-' for stdin)
+python3 scripts/ra_context.py pack scripts/ra_router.py
 python3 scripts/ra_context.py stats scripts/ra_router.py
 python3 scripts/ra_context.py outline scripts/ra_router.py
 python3 scripts/ra_context.py slice scripts/ra_router.py 1 80
 python3 scripts/ra_context.py compress-log app.log
 python3 scripts/ra_context.py compress-json data.json
-python3 scripts/ra_context.py diff-summary changes.diff
+git diff | python3 scripts/ra_context.py diff-summary -
 
 # Remember decisions & keep memory compact
 python3 scripts/ra_memory.py add decision "Use stdlib-only Python 3.12 runtime" --tags arch

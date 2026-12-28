@@ -215,6 +215,12 @@ async def run_doctor_async(
     health_task = asyncio.create_task(
         ra_router.load_health_async(root / ".ra" / "provider_health.json")
     )
+    metrics_task = asyncio.create_task(
+        ra_router.load_metrics_async(root / ".ra" / "metrics.json")
+    )
+    cache_task = asyncio.create_task(
+        ra_router.load_cache_async(root / ".ra" / "router_cache.json")
+    )
 
     fcc_info, ide_info, secret_hits, brand_hits, health = await asyncio.gather(
         fcc_task,
@@ -223,6 +229,7 @@ async def run_doctor_async(
         brand_task,
         health_task,
     )
+    metrics, cache = await asyncio.gather(metrics_task, cache_task)
 
     now = time.time()
     configured_providers = ra_router.resolve_candidate_providers(effective_env, health=health)
@@ -233,6 +240,11 @@ async def run_doctor_async(
     }
     clis = {cli: shutil.which(cli) is not None for cli in CHECK_CLIS}
     ram_gib = round(detect_host_ram_gib(), 1)
+    efficiency = {**metrics, "cache_entries": len(cache)}
+    state_info = {
+        "memory_db": (root / ".ra" / "memory.db").is_file(),
+        "handoff_json": (root / ".ra" / "handoff.json").is_file(),
+    }
 
     return {
         "ok": bool(ide_info["ok"] and not secret_hits and not brand_hits),
@@ -249,6 +261,8 @@ async def run_doctor_async(
         "providers_cooling": cooling,
         "clis": clis,
         "ide_sync": ide_info,
+        "efficiency": efficiency,
+        "state": state_info,
         "secret_scan": {"ok": len(secret_hits) == 0, "hits": secret_hits},
         "brand_scan": {"ok": len(brand_hits) == 0, "hits": brand_hits},
     }
@@ -260,6 +274,7 @@ def _format_human_report(report: dict[str, Any]) -> str:
     ide = report["ide_sync"]
     sec = report["secret_scan"]
     brand = report["brand_scan"]
+    eff = report.get("efficiency", {})
     installed_clis = [k for k, v in report["clis"].items() if v]
     sec_label = "PASS (0 hits)" if sec["ok"] else f"FAIL ({len(sec['hits'])} hits)"
     brand_label = "PASS (0 hits)" if brand["ok"] else f"FAIL ({len(brand['hits'])} hits)"
@@ -276,6 +291,8 @@ def _format_human_report(report: dict[str, Any]) -> str:
         f"4-IDE sync: {'OK' if ide['ok'] else 'FAIL'} | "
         f"AGENTS.md={ide['agents_md_lines']} lines | "
         f"~{ide['estimated_tokens']}/{ide['token_budget']} tokens",
+        f"Cache/telemetry: entries={eff.get('cache_entries', 0)} | "
+        f"hits={eff.get('cache_hits', 0)} | saved~{eff.get('est_tokens_saved', 0)} tok",
         f"Secret scan: {sec_label}",
         f"Branding scan: {brand_label}",
         f"Overall: {'PASS' if report['ok'] else 'FAIL'}",

@@ -5,5 +5,5 @@
 - Native subagents: `.claude/agents/ra-*.md`
 - Native slash skills: `.claude/skills/ra-*/SKILL.md`
 - MCP config: `.mcp.json` (disabled by default)
-- Context, memory & offload: `scripts/ra_context.py`, `scripts/ra_memory.py`, `scripts/ra_router.py`
+- Tools: `scripts/ra_context.py` (`pack|diff-summary`), `scripts/ra_memory.py` (`sync-handoff|compact`), `scripts/ra_router.py` (`--thinking|--handoff|--stats`)
 - Handoff state: `.ra/handoff.json`

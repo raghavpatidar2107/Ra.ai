@@ -127,6 +127,12 @@ class TestContextAndMemory(unittest.TestCase):
             diff_file.write_text(diff_text, encoding="utf-8")
             self.assertEqual(ra_context.main(["diff-summary", str(diff_file)]), 0)
             self.assertEqual(ra_context.main(["diff-summary", str(Path(tmp) / "nope.diff")]), 1)
+            self.assertEqual(ra_context.main(["pack", str(p)]), 0)
+            import io
+            from unittest.mock import patch
+
+            with patch.object(sys, "stdin", io.StringIO(diff_text)):
+                self.assertEqual(ra_context.main(["diff-summary", "-"]), 0)
 
     def test_memory_compact_and_sync_handoff(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

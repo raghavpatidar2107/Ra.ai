@@ -783,6 +783,27 @@ class TestRouter(unittest.TestCase):
             saved = json.loads(handoff_path.read_text(encoding="utf-8"))
             self.assertEqual(saved["last_router_result"]["summary"], "DONE")
 
+            tasks_file = Path(tmp) / "tasks.json"
+            tasks_file.write_text(
+                json.dumps([{"id": "t1", "prompt": "check"}]),
+                encoding="utf-8",
+            )
+            with (
+                patch.object(ra_router, "HANDOFF_DEFAULT", handoff_path),
+                patch.object(
+                    ra_router,
+                    "run_parallel_tasks_async",
+                    return_value=[{"id": "t1", "ok": True, "summary": "PAR_OK"}],
+                ),
+            ):
+                self.assertEqual(
+                    ra_router.main(["--parallel-tasks", str(tasks_file), "--handoff"]),
+                    0,
+                )
+            saved2 = json.loads(handoff_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved2["last_parallel_result"]["ok"], 1)
+            self.assertIn("PAR_OK", saved2["last_parallel_result"]["summary"])
+
 
 if __name__ == "__main__":
     unittest.main()

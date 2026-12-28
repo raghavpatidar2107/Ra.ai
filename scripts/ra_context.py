@@ -195,16 +195,23 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_diff = sub.add_parser("diff-summary", help="Compress a unified git diff file")
     p_diff.add_argument("path")
+
+    p_pack = sub.add_parser("pack", help="Return stats and outline in one compact JSON call")
+    p_pack.add_argument("path")
     return parser
 
 
 async def _async_main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    path = Path(args.path)
-    if not path.is_file():
-        print(f"ERROR: file not found: {path}", file=sys.stderr)
-        return 1
-    content = await read_text_async(path)
+    if args.path == "-":
+        path = Path("stdin")
+        content = await asyncio.to_thread(sys.stdin.read)
+    else:
+        path = Path(args.path)
+        if not path.is_file():
+            print(f"ERROR: file not found: {path}", file=sys.stderr)
+            return 1
+        content = await read_text_async(path)
     if args.command == "outline":
         print(outline_text(path, content))
     elif args.command == "slice":
@@ -217,6 +224,10 @@ async def _async_main(argv: list[str] | None = None) -> int:
         print(json.dumps(compute_file_stats(path, content), indent=2))
     elif args.command == "diff-summary":
         print(summarize_diff_text(content))
+    elif args.command == "pack":
+        stats = compute_file_stats(path, content)
+        stats["outline"] = outline_text(path, content)
+        print(json.dumps(stats, indent=2))
     return 0
 
 

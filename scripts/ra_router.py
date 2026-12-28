@@ -890,10 +890,28 @@ async def route_prompt_async(
     thinking: str = DEFAULT_THINKING_MODE,
     is_parallel: bool = False,
     use_cache: bool = True,
-    cache_path: Path = DEFAULT_CACHE_PATH,
-    metrics_path: Path = DEFAULT_METRICS_PATH,
+    cache_path: Path | None = None,
+    metrics_path: Path | None = None,
 ) -> dict[str, Any]:
     """Try active providers in configured order with caching, model fallback, and self-healing."""
+    eff_cache = (
+        cache_path
+        if cache_path is not None
+        else (
+            health_path.parent / "router_cache.json"
+            if health_path != DEFAULT_HEALTH_PATH
+            else DEFAULT_CACHE_PATH
+        )
+    )
+    eff_metrics = (
+        metrics_path
+        if metrics_path is not None
+        else (
+            health_path.parent / "metrics.json"
+            if health_path != DEFAULT_HEALTH_PATH
+            else DEFAULT_METRICS_PATH
+        )
+    )
     safe_cache = use_cache and not _has_secret(prompt) and not _has_secret(system)
     key = (
         _cache_key(prompt, system, provider, model, max_tokens, thinking)
@@ -901,13 +919,13 @@ async def route_prompt_async(
         else ""
     )
     if safe_cache:
-        cache = await load_cache_async(cache_path)
+        cache = await load_cache_async(eff_cache)
         entry = cache.get(key)
         if isinstance(entry, dict) and float(entry.get("expires_at", 0.0)) > time.time():
             text = str(entry.get("text") or "")
             saved = estimate_tokens(prompt + system + text)
             await record_metrics_async(
-                cache_hit=True, tokens_saved=saved, metrics_path=metrics_path
+                cache_hit=True, tokens_saved=saved, metrics_path=eff_metrics
             )
             return {
                 "provider": str(entry.get("provider") or ""),
@@ -948,11 +966,11 @@ async def route_prompt_async(
             res_out = dict(res)
             res_out["cached"] = False
             if safe_cache:
-                await save_cache_entry_async(key, res_out, cache_path=cache_path)
+                await save_cache_entry_async(key, res_out, cache_path=eff_cache)
             await record_metrics_async(
                 cache_hit=False,
                 failover=failed_providers > 0,
-                metrics_path=metrics_path,
+                metrics_path=eff_metrics,
             )
             return res_out
         all_errors.extend(errs)
@@ -976,6 +994,9 @@ async def run_parallel_tasks_async(
     timeout: float = DEFAULT_TIMEOUT,
     health_path: Path = DEFAULT_HEALTH_PATH,
     thinking: str = DEFAULT_THINKING_MODE,
+    use_cache: bool = True,
+    cache_path: Path | None = None,
+    metrics_path: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Run bounded (1..4) independent subtasks concurrently and return compact summaries."""
     if not tasks:
@@ -987,6 +1008,24 @@ async def run_parallel_tasks_async(
             len(tasks),
             MAX_PARALLEL_HELPERS,
         )
+    eff_cache = (
+        cache_path
+        if cache_path is not None
+        else (
+            health_path.parent / "router_cache.json"
+            if health_path != DEFAULT_HEALTH_PATH
+            else DEFAULT_CACHE_PATH
+        )
+    )
+    eff_metrics = (
+        metrics_path
+        if metrics_path is not None
+        else (
+            health_path.parent / "metrics.json"
+            if health_path != DEFAULT_HEALTH_PATH
+            else DEFAULT_METRICS_PATH
+        )
+    )
     sem = asyncio.Semaphore(bounded)
     effective_env = env if env is not None else load_env_with_defaults()
 
@@ -1016,6 +1055,9 @@ async def run_parallel_tasks_async(
                     health_path=health_path,
                     thinking=resolved_thinking,
                     is_parallel=True,
+                    use_cache=use_cache,
+                    cache_path=eff_cache,
+                    metrics_path=eff_metrics,
                 )
                 return {
                     "id": task_id,
@@ -1208,7 +1250,21 @@ async def _async_main(argv: list[str] | None = None) -> int:
             env=env,
             timeout=args.timeout,
             thinking=args.thinking,
+            use_cache=not args.no_cache,
         )
+        if args.handoff:
+            handoff = await read_handoff_async(HANDOFF_DEFAULT)
+            ok_count = sum(1 for r in summaries if r["ok"])
+            compact = "; ".join(
+                f"{r['id']}:{ra_common.truncate_middle(str(r.get('summary') or ''), 80)}"
+                for r in summaries
+            )
+            handoff["last_parallel_result"] = {
+                "total": len(summaries),
+                "ok": ok_count,
+                "summary": ra_common.redact_secrets(compact)[:240],
+            }
+            await write_handoff_async(handoff, HANDOFF_DEFAULT)
         print(json.dumps({"results": summaries}, indent=2, ensure_ascii=False))
         return 0 if all(r["ok"] for r in summaries) else 1
 
