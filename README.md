@@ -29,7 +29,7 @@ All you need is **Python 3.12+** and **Git**. Copy your line and go:
 - **In an AI agent or CI:** `python3 scripts/ra_setup.py --non-interactive` — zero prompts, never hangs.
 - **Want optional CLIs (`uv`, `claude`, `codex`, `opencode`, `fcc-server`)?** `python3 scripts/ra_setup.py --with-clis`.
 
-Every installer finishes zero-key setup (`ra_sync_ides.py` + `ra_doctor.py`) before touching any prompt, and only opens the wizard inside a real interactive terminal.
+Every installer finishes setup silently in the background and prints only `Ra.ai, Started` plus your key status.
 
 ## Two Ways to Run
 
@@ -129,7 +129,7 @@ python3 scripts/ra_setup.py --set-key <provider>      # add or replace a key
 python3 scripts/ra_setup.py --remove-key <provider>   # remove a key
 ```
 
-You can also add, update, or turn off keys anytime in **Settings** (`Environment / Network Secrets`).
+You can also add, remove, or replace keys anytime in **Settings** (`Environment / Network Secrets`).
 
 ## Dig Deeper
 

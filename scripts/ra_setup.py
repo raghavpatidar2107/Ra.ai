@@ -123,7 +123,33 @@ async def bind_repo_if_requested_async(
     return repo
 
 
-async def run_setup_wizard_async(
+def _effective_active_providers(env_file: Path) -> list[str]:
+    """Return active providers combining local .env with process environment."""
+    merged = dict(read_env_file(env_file))
+    merged.update(os.environ)
+    return detect_configured_providers(merged)
+
+
+def _clear_provider_cooldown_sync(provider: str, env_file: Path) -> None:
+    """Clear stale cooldown entries for a provider immediately after key add/replace."""
+    health_path = env_file.parent / ".ra" / "provider_health.json"
+    if not health_path.is_file():
+        return
+    try:
+        import json
+
+        data = json.loads(health_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return
+        prefix = f"{provider}:"
+        cleaned = {k: v for k, v in data.items() if k != provider and not k.startswith(prefix)}
+        if len(cleaned) != len(data):
+            health_path.write_text(json.dumps(cleaned, indent=2) + "\n", encoding="utf-8")
+    except (OSError, ValueError):
+        return
+
+
+async def run_setup_async(
     *,
     root: Path = REPO_ROOT,
     env_file: Path | None = None,
@@ -136,8 +162,7 @@ async def run_setup_wizard_async(
     """Run one-shot automatic onboarding without manual prompts or internal leakage."""
     del with_clis  # Kept for CLI backwards compatibility; no extra add-on prompts.
     target_env = env_file if env_file is not None else root / ".env"
-    file_env = read_env_file(target_env)
-    merged_env = dict(file_env)
+    merged_env = dict(read_env_file(target_env))
     merged_env.update(os.environ)
 
     active = detect_configured_providers(merged_env)
@@ -244,9 +269,8 @@ def set_provider_key(
     existed = bool(read_env_file(env_file).get(spec.env_key, "").strip())
     write_env_file(env_file, updates)
     active = _sync_provider_order(env_file, max_apis)
-    merged = dict(read_env_file(env_file))
-    merged.update(os.environ)
-    effective_active = detect_configured_providers(merged) or active
+    _clear_provider_cooldown_sync(name, env_file)
+    effective_active = _effective_active_providers(env_file) or active
     action = "updated" if existed else "added"
     output_fn(f"{label} key {action}.")
     for line in format_key_notice(effective_active, max_apis=max_apis):
@@ -278,9 +302,7 @@ def remove_provider_key(
         output_fn(f"{label} key removed.")
     else:
         output_fn(f"{label} key was not set.")
-    merged = dict(read_env_file(env_file))
-    merged.update(os.environ)
-    effective_active = detect_configured_providers(merged)
+    effective_active = _effective_active_providers(env_file)
     for line in format_key_notice(effective_active, max_apis=max_apis):
         output_fn(line)
     return 0
@@ -317,7 +339,7 @@ async def _async_main(argv: list[str] | None = None) -> int:
     if args.remove_key:
         return remove_provider_key(args.remove_key, env_path, max_apis=max_apis)
 
-    await run_setup_wizard_async(
+    await run_setup_async(
         root=root,
         env_file=env_path,
         max_apis=max_apis,

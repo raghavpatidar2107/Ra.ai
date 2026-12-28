@@ -46,7 +46,7 @@ class TestSetup(unittest.TestCase):
             env_file = Path(tmp) / ".env"
             with patch.dict(os.environ, {}, clear=True):
                 res = asyncio.run(
-                    ra_setup.run_setup_wizard_async(
+                    ra_setup.run_setup_async(
                         root=REPO_ROOT,
                         env_file=env_file,
                         max_apis=5,
@@ -71,7 +71,7 @@ class TestSetup(unittest.TestCase):
             env_file = Path(tmp) / ".env"
             with patch.dict(os.environ, fake_env, clear=True):
                 res = asyncio.run(
-                    ra_setup.run_setup_wizard_async(
+                    ra_setup.run_setup_async(
                         root=REPO_ROOT,
                         env_file=env_file,
                         max_apis=5,
@@ -102,7 +102,7 @@ class TestSetup(unittest.TestCase):
             env_file = Path(tmp) / ".env"
             with patch.dict(os.environ, fake_env, clear=True):
                 res = asyncio.run(
-                    ra_setup.run_setup_wizard_async(
+                    ra_setup.run_setup_async(
                         root=REPO_ROOT,
                         env_file=env_file,
                         max_apis=5,
@@ -160,7 +160,7 @@ class TestSetup(unittest.TestCase):
                 ra_setup.ra_doctor, "run_doctor_async", return_value={"ok": False}
             ), patch.dict(os.environ, {}, clear=True):
                 res = asyncio.run(
-                    ra_setup.run_setup_wizard_async(
+                    ra_setup.run_setup_async(
                         root=tmp_root,
                         env_file=env_file,
                         repo_message="install octocat/Spoon-Knife",
@@ -289,6 +289,30 @@ class TestSetup(unittest.TestCase):
                 ra_setup.main(["--env-file", str(env_file), "--remove-key", "groq"]),
                 0,
             )
+
+            # Replacing a key clears stale provider cooldown (while keeping unrelated providers)
+            ra_dir = Path(tmp) / ".ra"
+            ra_dir.mkdir(exist_ok=True)
+            hp = ra_dir / "provider_health.json"
+            hp.write_text(
+                '{"google": {"category": "auth_error"}, '
+                '"google:m1": {"category": "model_retired"}, '
+                '"nvidia": {"category": "transient"}}\n',
+                encoding="utf-8",
+            )
+            ra_setup.set_provider_key(
+                "gemini", env_file, secret_fn=lambda _: "fresh-gem", output_fn=out.append
+            )
+            health_after = hp.read_text(encoding="utf-8")
+            self.assertNotIn('"google"', health_after)
+            self.assertNotIn('"google:m1"', health_after)
+            self.assertIn('"nvidia"', health_after)
+
+            # Corrupt/non-dict health JSON handled cleanly
+            hp.write_text("[]\n", encoding="utf-8")
+            ra_setup._clear_provider_cooldown_sync("google", env_file)
+            hp.write_text("{bad\n", encoding="utf-8")
+            ra_setup._clear_provider_cooldown_sync("google", env_file)
 
 
 if __name__ == "__main__":
