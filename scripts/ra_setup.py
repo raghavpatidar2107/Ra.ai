@@ -38,6 +38,8 @@ NO_KEYS_WARNING_LINES: tuple[str, str] = (
     "No keys were found in your account, so Ra.ai cannot run at full potential.",
     "Go to Settings to add a key for full potential.",
 )
+ACTIVE_KEYS_WARNING = "Active keys are used by Ra.ai."
+MANAGE_KEYS_LINE = "You can add, remove, or replace a key now and anytime."
 
 PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "cerebras": "Cerebras",
@@ -71,19 +73,22 @@ def detect_configured_providers(env: dict[str, str]) -> list[str]:
 def format_key_notice(active: list[str], max_apis: int = DEFAULT_MAX_APIS) -> list[str]:
     """Return user-facing key status lines with zero internal filenames or secrets."""
     if not active:
-        return list(NO_KEYS_WARNING_LINES)
+        return [*NO_KEYS_WARNING_LINES, MANAGE_KEYS_LINE]
     labels = ", ".join(PROVIDER_DISPLAY_NAMES.get(name, name.title()) for name in active)
     if len(active) >= max_apis:
         return [
-            f"Keys active ({len(active)}): {labels}. "
-            "Full set ready — any key can be turned off in Settings.",
+            f"Keys active ({len(active)}): {labels}. Full set ready.",
+            ACTIVE_KEYS_WARNING,
+            MANAGE_KEYS_LINE,
         ]
     missing = max_apis - len(active)
     word = "key" if missing == 1 else "keys"
     return [
         f"Keys active ({len(active)}/{max_apis}): {labels}. "
         f"{missing} {word} missing compared to the maximum required count, so Ra.ai cannot run "
-        "at full potential (any active key can be turned off in Settings).",
+        "at full potential.",
+        ACTIVE_KEYS_WARNING,
+        MANAGE_KEYS_LINE,
     ]
 
 

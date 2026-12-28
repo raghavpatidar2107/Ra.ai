@@ -56,7 +56,10 @@ class TestSetup(unittest.TestCase):
             self.assertEqual(res["active_providers"], [])
             self.assertEqual(res["missing_keys"], 5)
             self.assertEqual(lines[0], "Ra.ai, Started")
-            self.assertEqual(lines[1:], list(ra_setup.NO_KEYS_WARNING_LINES))
+            self.assertEqual(
+                lines[1:], [*ra_setup.NO_KEYS_WARNING_LINES, ra_setup.MANAGE_KEYS_LINE]
+            )
+            self.assertNotIn(ra_setup.ACTIVE_KEYS_WARNING, "\n".join(lines))
             self._assert_no_internals(lines)
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(env_file.stat().st_mode), 0o600)
@@ -81,7 +84,9 @@ class TestSetup(unittest.TestCase):
             self.assertIn("NVIDIA", joined)
             self.assertIn("Gemini", joined)
             self.assertIn("3 keys missing", joined)
-            self.assertIn("Settings", joined)
+            self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, joined)
+            self.assertIn(ra_setup.MANAGE_KEYS_LINE, joined)
+            self.assertNotIn("turned off in Settings", joined)
             self._assert_no_internals(lines)
 
     def test_full_keys_notice_and_settings_hint(self) -> None:
@@ -108,12 +113,16 @@ class TestSetup(unittest.TestCase):
             self.assertEqual(res["missing_keys"], 0)
             joined = "\n".join(lines)
             self.assertIn("Full set ready", joined)
-            self.assertIn("Settings", joined)
+            self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, joined)
+            self.assertIn(ra_setup.MANAGE_KEYS_LINE, joined)
+            self.assertNotIn("turned off in Settings", joined)
             self._assert_no_internals(lines)
 
     def test_single_missing_key_grammar(self) -> None:
         notice = ra_setup.format_key_notice(["nvidia"], max_apis=2)
         self.assertIn("1 key missing", notice[0])
+        self.assertEqual(notice[1], ra_setup.ACTIVE_KEYS_WARNING)
+        self.assertEqual(notice[2], ra_setup.MANAGE_KEYS_LINE)
 
     def test_repo_intent_and_permanent_binding(self) -> None:
         self.assertEqual(
