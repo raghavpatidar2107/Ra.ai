@@ -70,9 +70,9 @@ class TestRouter(unittest.TestCase):
 
     def test_ten_provider_catalog_and_refreshed_slugs(self) -> None:
         self.assertEqual(len(ra_router.PROVIDERS), 10)
-        ranked = ra_router.ranked_provider_names(include_local=True)
-        self.assertEqual(ranked[-1], "ollama")
-        self.assertEqual(ranked[0], "cerebras")
+        catalog = ra_router.catalog_provider_names(include_local=True)
+        self.assertEqual(catalog[-1], "ollama")
+        self.assertEqual(catalog[0], "cerebras")
         self.assertNotIn(
             "meta/llama-3.3-70b-instruct",
             ra_router.PROVIDERS["nvidia"].fallback_models,
@@ -265,8 +265,6 @@ class TestRouter(unittest.TestCase):
             default_model="dead-1",
             fallback_models=("dead-2",),
             signup_url="https://example.com",
-            power_score=90,
-            token_score=90,
         )
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
             ra_router.PROVIDERS, {"pdisc": spec_plain}, clear=True
@@ -295,8 +293,6 @@ class TestRouter(unittest.TestCase):
             default_model="dead-1:free",
             fallback_models=(),
             signup_url="https://example.com",
-            power_score=80,
-            token_score=80,
             requires_free_suffix=True,
         )
         found = asyncio.run(
@@ -312,8 +308,6 @@ class TestRouter(unittest.TestCase):
             default_model="m",
             fallback_models=(),
             signup_url="https://example.com",
-            power_score=80,
-            token_score=80,
         )
         self.assertEqual(
             asyncio.run(
@@ -328,8 +322,6 @@ class TestRouter(unittest.TestCase):
             default_model="m",
             fallback_models=(),
             signup_url="https://example.com",
-            power_score=80,
-            token_score=80,
         )
         self.assertEqual(
             asyncio.run(
@@ -368,8 +360,6 @@ class TestRouter(unittest.TestCase):
             default_model="m1",
             fallback_models=(),
             signup_url="https://example.com",
-            power_score=99,
-            token_score=99,
         )
         p_ok = ra_router.ProviderSpec(
             name="p2",
@@ -378,8 +368,6 @@ class TestRouter(unittest.TestCase):
             default_model="m2",
             fallback_models=("m2b",),
             signup_url="https://example.com",
-            power_score=80,
-            token_score=80,
         )
         extras = [
             ra_router.ProviderSpec(
@@ -389,8 +377,6 @@ class TestRouter(unittest.TestCase):
                 default_model="m",
                 fallback_models=(),
                 signup_url="https://example.com",
-                power_score=50,
-                token_score=50,
             )
             for i, path in enumerate(
                 ("/fail429", "/fail503", "/fail_empty", "/fail_json", "/fail_nonobj",

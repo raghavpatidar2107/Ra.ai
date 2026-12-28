@@ -21,4 +21,4 @@ Never paste API keys into the AI chat window. Add them via:
 | `CLOUDFLARE_API_TOKEN` | Cloudflare Workers AI | `api.cloudflare.com` | https://dash.cloudflare.com/ |
 | `ZAI_API_KEY` | Z.ai | `api.z.ai` | https://open.bigmodel.cn/ |
 
-Set `RA_MAX_PROVIDERS=5` (default) to keep up to 5 active providers ranked automatically by Power+Token score.
+Set `RA_MAX_PROVIDERS=5` (default) to keep up to 5 active cloud keys enabled in the automatic failover pool.

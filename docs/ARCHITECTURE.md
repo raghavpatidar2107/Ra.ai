@@ -13,7 +13,7 @@ Agents exchange compact state atomically via `ra_common.read_handoff_async` / `r
   "owner": "ra-builder",
   "active_skills": ["ra-build-ship", "ra-token-guard"],
   "changed_files": ["scripts/ra_router.py"],
-  "decisions": ["Use Power+Token ranking across active provider pool"],
+  "decisions": ["Use automatic account key pool with cooldown failover"],
   "updated_at": "2026-12-22T09:00:00+00:00"
 }
 ```

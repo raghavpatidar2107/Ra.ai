@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ra.ai async 10-provider Power+Token router with self-healing model fallback."""
+"""Ra.ai async 10-provider failover router with self-healing model fallback."""
 
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ SKIP_DISCOVERY_SUBSTRINGS: tuple[str, ...] = (
 
 @dataclass(frozen=True, slots=True)
 class ProviderSpec:
-    """Metadata, Power+Token scores, and defaults for an OpenAI-compatible provider."""
+    """Metadata and defaults for an OpenAI-compatible provider."""
 
     name: str
     env_key: str
@@ -122,18 +122,11 @@ class ProviderSpec:
     default_model: str
     fallback_models: tuple[str, ...]
     signup_url: str
-    power_score: int
-    token_score: int
     models_endpoint: str = ""
     requires_free_suffix: bool = False
     extra_env_key: str = ""
     local_only: bool = False
     notes: str = ""
-
-    @property
-    def power_token_score(self) -> float:
-        """Composite score balancing model power (55%) and free token volume (45%)."""
-        return round(0.55 * self.power_score + 0.45 * self.token_score, 1)
 
 
 def select_ollama_model_for_ram(ram_gib: float) -> str:
@@ -153,8 +146,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="gpt-oss-120b",
         fallback_models=("qwen-3.8-27b",),
         signup_url="https://cloud.cerebras.ai/",
-        power_score=88,
-        token_score=95,
         notes="Up to 1M tokens/day free tier on gpt-oss-120b at ultra-high throughput.",
     ),
     "nvidia": ProviderSpec(
@@ -169,8 +160,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
             "qwen/qwen4-35b-a3b",
         ),
         signup_url="https://build.nvidia.com/settings/api-keys",
-        power_score=92,
-        token_score=88,
         notes="40 RPM developer free tier; live-verified active NVIDIA NIM slugs.",
     ),
     "google": ProviderSpec(
@@ -180,8 +169,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="gemini-3.8-flash",
         fallback_models=("gemini-3.5-flash-lite", "gemma-4-31b-it"),
         signup_url="https://aistudio.google.com/apikey",
-        power_score=94,
-        token_score=84,
         notes="Frontier multimodal reasoning with generous per-project free tier.",
     ),
     "groq": ProviderSpec(
@@ -191,8 +178,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="openai/gpt-oss-120b",
         fallback_models=("qwen/qwen3.8-27b", "openai/gpt-oss-20b"),
         signup_url="https://console.groq.com/keys",
-        power_score=89,
-        token_score=72,
         notes="10 RPM / 100 RPD / 200K TPD free tier.",
     ),
     "mistral": ProviderSpec(
@@ -202,8 +187,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="mistral-small-latest",
         fallback_models=("mistral-medium-latest",),
         signup_url="https://console.mistral.ai/api-keys",
-        power_score=82,
-        token_score=76,
         notes="Free API tier on La Plateforme (replaces retired devstral-* endpoints).",
     ),
     "openrouter": ProviderSpec(
@@ -218,8 +201,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
             "nvidia/nemotron-3.5-super-vl:free",
         ),
         signup_url="https://openrouter.ai/keys",
-        power_score=84,
-        token_score=65,
         requires_free_suffix=True,
         notes="20 RPM / 50 RPD; openrouter/free or ':free' suffix strictly enforced.",
     ),
@@ -230,8 +211,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="gpt-oss-120b",
         fallback_models=("Meta-Llama-3.3-70B-Instruct", "gemma-4-31B-it"),
         signup_url="https://cloud.sambanova.ai/apis",
-        power_score=88,
-        token_score=54,
         notes="20 RPM / 20 RPD / 200K TPD free tier.",
     ),
     "cloudflare": ProviderSpec(
@@ -244,8 +223,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
             "@cf/meta/llama-4-scout-17b-16e-instruct",
         ),
         signup_url="https://dash.cloudflare.com/",
-        power_score=72,
-        token_score=70,
         extra_env_key="CLOUDFLARE_ACCOUNT_ID",
         notes="10,000 Neurons/day free Workers AI quota.",
     ),
@@ -256,8 +233,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="glm-4.5-flash",
         fallback_models=("glm-4-flash",),
         signup_url="https://open.bigmodel.cn/",
-        power_score=74,
-        token_score=64,
         notes="Optional OpenAI-compatible backup slot.",
     ),
     "ollama": ProviderSpec(
@@ -267,27 +242,21 @@ PROVIDERS: dict[str, ProviderSpec] = {
         default_model="gpt-oss:20b",
         fallback_models=("lfm3:1.7b", "qwen3-coder:30b"),
         signup_url="https://ollama.com/download",
-        power_score=70,
-        token_score=100,
         local_only=True,
         notes="Local offline fallback; auto-skipped when unreachable.",
     ),
 }
 
 
-def ranked_provider_names(*, include_local: bool = True) -> list[str]:
-    """Return provider names sorted by Power+Token score (cloud first, Ollama last)."""
-    cloud = sorted(
-        (p for p in PROVIDERS.values() if not p.local_only),
-        key=lambda spec: (-spec.power_token_score, spec.name),
-    )
-    names = [p.name for p in cloud]
+def catalog_provider_names(*, include_local: bool = True) -> list[str]:
+    """Return provider names in catalog order (cloud first, local Ollama last)."""
+    names = [p.name for p in PROVIDERS.values() if not p.local_only]
     if include_local and "ollama" in PROVIDERS:
         names.append("ollama")
     return names
 
 
-DEFAULT_ORDER: tuple[str, ...] = tuple(ranked_provider_names(include_local=True))
+DEFAULT_ORDER: tuple[str, ...] = tuple(catalog_provider_names(include_local=True))
 
 
 def _is_allowed_free_model(model: str) -> bool:
@@ -425,7 +394,7 @@ def _load_provider_config(
     elif isinstance(cfg.get("provider_order"), list) and cfg["provider_order"]:
         order = [str(p).strip().lower() for p in cfg["provider_order"] if str(p).strip()]
     else:
-        order = ranked_provider_names(include_local=True)
+        order = catalog_provider_names(include_local=True)
 
     max_raw = env.get("RA_MAX_PROVIDERS", "").strip()
     if max_raw.isdigit() and int(max_raw) > 0:
@@ -439,7 +408,7 @@ def _load_provider_config(
     for name in order:
         if name in PROVIDERS and name not in dedup:
             dedup.append(name)
-    for name in ranked_provider_names(include_local=True):
+    for name in catalog_provider_names(include_local=True):
         if name not in dedup:
             dedup.append(name)
     return dedup, max_providers
@@ -803,7 +772,7 @@ async def route_prompt_async(
     thinking: str = DEFAULT_THINKING_MODE,
     is_parallel: bool = False,
 ) -> dict[str, Any]:
-    """Try active providers by Power+Token score with model fallback and self-healing."""
+    """Try active providers in configured order with model fallback and self-healing."""
     effective_env = env if env is not None else load_env_with_defaults()
     health = await load_health_async(health_path)
     candidates = resolve_candidate_providers(
@@ -971,7 +940,7 @@ def chunk_lines(text: str, lines_per_chunk: int) -> list[str]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Ra.ai async Power+Token free-tier LLM router")
+    parser = argparse.ArgumentParser(description="Ra.ai async multi-provider LLM router")
     parser.add_argument("--prompt", default="", help="Prompt text to send")
     parser.add_argument("--system", default="", help="Optional system instruction")
     parser.add_argument("--file", default="", help="Read prompt content from a file")
@@ -1020,7 +989,7 @@ async def _async_main(argv: list[str] | None = None) -> int:
         health = await load_health_async()
         now = time.time()
         rows = []
-        for name in ranked_provider_names(include_local=True):
+        for name in catalog_provider_names(include_local=True):
             p = PROVIDERS[name]
             rem = int(_cooldown_remaining(health, name, now))
             rows.append(
@@ -1032,9 +1001,6 @@ async def _async_main(argv: list[str] | None = None) -> int:
                         if p.name == "ollama"
                         else p.default_model
                     ),
-                    "power_score": p.power_score,
-                    "token_score": p.token_score,
-                    "power_token_score": p.power_token_score,
                     "configured": _is_provider_configured(p, env),
                     "local_only": p.local_only,
                     "cooldown_s": rem,
@@ -1048,11 +1014,7 @@ async def _async_main(argv: list[str] | None = None) -> int:
                 state = "active" if row["configured"] else "optional"
                 cd_val = int(str(row["cooldown_s"]))
                 cd = f"cd:{cd_val}s" if cd_val > 0 else "healthy"
-                print(
-                    f"{row['name']:<12} {state:<9} {row['power_token_score']:>5.1f} "
-                    f"(P:{row['power_score']} T:{row['token_score']}) "
-                    f"{cd:<10} {row['default_model']}"
-                )
+                print(f"{row['name']:<12} {state:<9} {cd:<10} {row['default_model']}")
         return 0
 
     if args.probe:

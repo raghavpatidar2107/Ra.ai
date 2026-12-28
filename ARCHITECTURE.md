@@ -16,7 +16,7 @@ flowchart TD
     Boss --> Builder["ra-builder\nfcc-claude"]
     Boss --> Offload["ra-offload\nra_router.py"]
     Boss --> Research["ra-researcher\nPublic Docs"]
-    Offload -. "Independent\n(2-4 max)" .-> Pool["Power+Token\nFailover Pool"]
+    Offload -. "Independent\n(2-4 max)" .-> Pool["Multi-Provider\nFailover Pool"]
     Builder --> Verify["ra-verifier\nGoldfish Audit"]
     Pool --> Verify
     Research --> Verify
@@ -41,7 +41,7 @@ flowchart TD
     Sync --> CX["Codex CLI:\nAGENTS.md\n.codex/agents"]
 ```
 
-## Power+Token Failover Flow
+## Multi-Provider Failover Flow
 
 ```mermaid
 ---
@@ -52,8 +52,8 @@ config:
     padding: 16
 ---
 flowchart TD
-    Req["Task Prompt"] --> Rank["Rank Keys by\nPower+Token"]
-    Rank --> Skip["Skip Cooldown\nhealth.json"]
+    Req["Task Prompt"] --> Load["Load Active\nAccount Keys"]
+    Load --> Skip["Skip Cooldown\nhealth.json"]
     Skip --> Call["Call Top\nProvider"]
     Call -- "200 OK\nnon-empty" --> Out["Return Result"]
     Call -- "401/403 1800s\n402/429 300s\n5xx/TO 120s" --> Cool["Record\nCooldown"]
@@ -65,8 +65,8 @@ flowchart TD
 | Script | Responsibility |
 | :--- | :--- |
 | `scripts/ra_common.py` | Exceptions, `SECRET_PAT`, `BRAND_VERSION_PAT`, JSON redacting logger, `retry_async`, proxy-safe HTTP/FS/SQLite/subprocess, atomic `.ra/handoff.json` |
-| `scripts/ra_router.py` | 10-provider catalog (9 cloud + Ollama), Power+Token scoring, `.ra/provider_health.json` cooldown failover, bounded `2-4` `--parallel-tasks` |
-| `scripts/ra_setup.py` | Automated onboarding wizard (0-API, `<max`, `==max`, `>max`, live finder, Power+Token auto-ranking, masked `chmod 600` `.env`) |
+| `scripts/ra_router.py` | 10-provider catalog (9 cloud + Ollama), self-healing model fallback, `.ra/provider_health.json` cooldown failover, bounded `2-4` `--parallel-tasks` |
+| `scripts/ra_setup.py` | One-shot automatic onboarding, account key auto-pickup, clean warnings, permanent repo binding, `chmod 600` `.env` |
 | `scripts/ra_context.py` | Zero-token async AST/heading outline, line slicer, log deduplicator, JSON/JSONL schema compressor |
 | `scripts/ra_memory.py` | Zero-token async SQLite FTS5/BM25 memory with guaranteed connection closing |
 | `scripts/ra_module.py` | Async isolated venv/tool manager (no `shell=True`, path-traversal guard, OSI policy) |

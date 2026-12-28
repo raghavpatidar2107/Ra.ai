@@ -111,7 +111,7 @@ def _render_agents_md(manifest: dict[str, Any]) -> str:
         "outline|slice|compress-log|compress-json` before full reads.",
         "- **Offload Heavy Work:** Send bulk analysis and logs to "
         "`python3 scripts/ra_router.py --chunk-lines 40` "
-        "(10-provider Power+Token failover; bounded 2-4 `--parallel-tasks` only when independent).",
+        "(10-provider failover pool; bounded 2-4 `--parallel-tasks` only when independent).",
         "- **Iterative Coding:** Use `fcc-claude` when `http://127.0.0.1:8082/admin` "
         "is HTTP 200, else `ra-builder`.",
         f"- **Progressive Skills:** Load 1-3 skills per task from `.agents/skills/` ({skills}).",

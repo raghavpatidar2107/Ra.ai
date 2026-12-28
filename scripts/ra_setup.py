@@ -28,7 +28,7 @@ from ra_common import (
 )
 
 DEFAULT_MAX_APIS = 5
-CLOUD_CATALOG: tuple[str, ...] = tuple(ra_router.ranked_provider_names(include_local=False))
+CLOUD_CATALOG: tuple[str, ...] = tuple(ra_router.catalog_provider_names(include_local=False))
 
 START_LINES: tuple[str, str] = (
     'Ra.ai Started. Type what you want to build '

@@ -28,7 +28,7 @@ Every installer completes zero-key core setup (`ra_sync_ides.py` + `ra_doctor.py
 ## Modes
 
 - **0-API Mode:** All 6 agents, 6 skills, 4-IDE native adapters, local `ra_context.py`, `ra_memory.py`, `ra_module.py`, and your IDE's built-in model (or local Ollama) work immediately.
-- **Multi-API Failover Pool (10 Choices, Up to 5 Active):** Share one pooled failover chain across 9 no-card free cloud providers + optional Ollama, ranked automatically by **Power+Token composite score** with instant cooldown failover (`.ra/provider_health.json`).
+- **Multi-API Failover Pool (10 Choices, Up to 5 Active):** Share one pooled failover chain across 9 no-card free cloud providers + optional Ollama, picking up all available keys automatically with instant cooldown failover (`.ra/provider_health.json`).
 
 ## How Agents Work (First Run)
 
@@ -69,7 +69,7 @@ State persists cleanly across sessions in `.ra/memory.db` and `.ra/handoff.json`
 
 ## Honest Limits
 
-`Ra.ai` does **not** claim unlimited free tokens or anti-bot social scraping. It maximizes real work per token through deterministic local compression (`ra_context.py`), SQLite FTS5 memory (`ra_memory.py`), compact `.ra/handoff.json` state, progressive skill loading (1-3 per task), bounded parallel helpers (2-4 max), and Power+Token multi-provider free failover (`ra_router.py`).
+`Ra.ai` does **not** claim unlimited free tokens or anti-bot social scraping. It maximizes real work per token through deterministic local compression (`ra_context.py`), SQLite FTS5 memory (`ra_memory.py`), compact `.ra/handoff.json` state, progressive skill loading (1-3 per task), bounded parallel helpers (2-4 max), and multi-provider free failover (`ra_router.py`).
 
 ## Common Commands
 
@@ -89,8 +89,8 @@ python3 scripts/ra_sync_ides.py
 
 ## Documentation
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — System map, Mermaid graphs, Power+Token failover & 4-IDE sync
-- [docs/FREE_APIS.md](docs/FREE_APIS.md) — All 9 free cloud APIs + Ollama, Power+Token scores & limits
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System map, Mermaid graphs, failover pool & 4-IDE sync
+- [docs/FREE_APIS.md](docs/FREE_APIS.md) — All 9 free cloud APIs + Ollama & limits
 - [docs/CROSS_IDE.md](docs/CROSS_IDE.md) — Native parity guide for Antigravity, Claude Code, Cursor, Codex & OpenCode
 - [installers/mobile-web/GUIDE.md](installers/mobile-web/GUIDE.md) — Antigravity Web Network Secrets guide
 
