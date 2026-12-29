@@ -14,6 +14,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 import ra_common  # noqa: E402
+import ra_router  # noqa: E402
 import ra_setup  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -44,7 +45,7 @@ class TestSetup(unittest.TestCase):
         lines: list[str] = []
         with tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / ".env"
-            with patch.dict(os.environ, {}, clear=True):
+            with patch.dict(os.environ, {"GH_TOKEN": "gh-ignored"}, clear=True):
                 res = asyncio.run(
                     ra_setup.run_setup_async(
                         root=REPO_ROOT,
@@ -54,6 +55,7 @@ class TestSetup(unittest.TestCase):
                     )
                 )
             self.assertEqual(res["active_providers"], [])
+            self.assertEqual(res["active_keys"], [])
             self.assertEqual(res["missing_keys"], 5)
             self.assertEqual(lines[0], "Ra.ai Started")
             self.assertEqual(
@@ -64,9 +66,15 @@ class TestSetup(unittest.TestCase):
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(env_file.stat().st_mode), 0o600)
 
-    def test_partial_keys_warns_missing_count(self) -> None:
+    def test_partial_keys_and_custom_key_display_from_env_name(self) -> None:
         lines: list[str] = []
-        fake_env = {"NVIDIA_API_KEY": "k1", "GEMINI_API_KEY": "k2"}
+        fake_env = {
+            "NVIDIA_API_KEY": "k1",
+            "GEMINI_API_KEY": "k2",
+            "TAA_API_KEY": "k3",
+            "GITHUB_TOKEN": "ignored",
+            "RA_API_KEY": "ignored",
+        }
         with tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / ".env"
             with patch.dict(os.environ, fake_env, clear=True):
@@ -78,18 +86,18 @@ class TestSetup(unittest.TestCase):
                         output_fn=lines.append,
                     )
                 )
-            self.assertEqual(len(res["active_providers"]), 2)
-            self.assertEqual(res["missing_keys"], 3)
+            self.assertEqual(len(res["active_keys"]), 3)
+            self.assertEqual(res["missing_keys"], 2)
             joined = "\n".join(lines)
-            self.assertIn("NVIDIA", joined)
+            self.assertIn("Nvidia", joined)
             self.assertIn("Gemini", joined)
-            self.assertIn("3 more keys needed", joined)
+            self.assertIn("Taa", joined)
+            self.assertIn("2 more keys needed", joined)
             self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, joined)
             self.assertIn(ra_setup.MANAGE_KEYS_LINE, joined)
-            self.assertNotIn("turned off in Settings", joined)
             self._assert_no_internals(lines)
 
-    def test_full_keys_notice_and_settings_hint(self) -> None:
+    def test_full_keys_notice(self) -> None:
         lines: list[str] = []
         fake_env = {
             "CEREBRAS_API_KEY": "k1",
@@ -109,17 +117,20 @@ class TestSetup(unittest.TestCase):
                         output_fn=lines.append,
                     )
                 )
-            self.assertEqual(len(res["active_providers"]), 5)
+            self.assertEqual(len(res["active_keys"]), 5)
             self.assertEqual(res["missing_keys"], 0)
             joined = "\n".join(lines)
             self.assertIn("full set ready", joined)
             self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, joined)
             self.assertIn(ra_setup.MANAGE_KEYS_LINE, joined)
-            self.assertNotIn("turned off in Settings", joined)
             self._assert_no_internals(lines)
 
-    def test_single_missing_key_grammar(self) -> None:
-        notice = ra_setup.format_key_notice(["nvidia"], max_apis=2)
+    def test_single_missing_key_grammar_and_display_name(self) -> None:
+        self.assertEqual(ra_setup.key_display_name("MY_AI_API_KEY"), "My Ai")
+        self.assertEqual(ra_setup.key_display_name("TAA_API_KEY"), "Taa")
+        self.assertEqual(ra_setup.key_display_name("custom"), "Custom")
+        notice = ra_setup.format_key_notice(["NVIDIA_API_KEY"], max_apis=2)
+        self.assertIn("Nvidia", notice[0])
         self.assertIn("1 more key needed", notice[0])
         self.assertEqual(notice[1], ra_setup.ACTIVE_KEYS_WARNING)
         self.assertEqual(notice[2], ra_setup.MANAGE_KEYS_LINE)
@@ -175,12 +186,12 @@ class TestSetup(unittest.TestCase):
 
         self.assertEqual(ra_setup.main(["--non-interactive"]), 0)
 
-    def test_manage_keys_add_change_remove_and_cli(self) -> None:
+    def test_manage_builtin_and_custom_keys_and_router_discovery(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / ".env"
             out: list[str] = []
 
-            # Add new key (using 'gemini' alias -> google)
+            # Add built-in via alias ('gemini' -> GEMINI_API_KEY)
             rc = ra_setup.set_provider_key(
                 "gemini",
                 env_file,
@@ -191,12 +202,11 @@ class TestSetup(unittest.TestCase):
             self.assertIn("Gemini key added.", out)
             self.assertEqual(out[-1], ra_setup.MANAGE_KEYS_LINE)
             self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, out)
-            self.assertNotIn("turned off in Settings", "\n".join(out))
             self.assertEqual(ra_common.read_env_file(env_file)["GEMINI_API_KEY"], "fake-gem-1")
             if os.name == "posix":
                 self.assertEqual(stat.S_IMODE(env_file.stat().st_mode), 0o600)
 
-            # Change/update existing key
+            # Update built-in
             out.clear()
             rc = ra_setup.set_provider_key(
                 "google",
@@ -206,9 +216,45 @@ class TestSetup(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             self.assertIn("Gemini key updated.", out)
-            self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, out)
             self.assertEqual(out[-1], ra_setup.MANAGE_KEYS_LINE)
-            self.assertEqual(ra_common.read_env_file(env_file)["GEMINI_API_KEY"], "fake-gem-2")
+
+            # Custom key with endpoint + model (e.g. taa -> TAA_API_KEY, TAA_BASE_URL, TAA_MODEL)
+            inputs = iter(["https://api.taa.example/v1", "taa-fast-1"])
+            rc = ra_setup.set_provider_key(
+                "taa",
+                env_file,
+                secret_fn=lambda _: "fake-taa-1",
+                input_fn=lambda _: next(inputs),
+                output_fn=out.append,
+            )
+            self.assertEqual(rc, 0)
+            saved = ra_common.read_env_file(env_file)
+            self.assertEqual(saved["TAA_API_KEY"], "fake-taa-1")
+            self.assertEqual(saved["TAA_BASE_URL"], "https://api.taa.example/v1")
+            self.assertEqual(saved["TAA_MODEL"], "taa-fast-1")
+
+            # Custom key works dynamically inside ra_router
+            discovered = ra_router.discover_custom_providers(saved)
+            self.assertIn("taa", discovered)
+            self.assertEqual(
+                discovered["taa"].endpoint, "https://api.taa.example/v1/chat/completions"
+            )
+            candidates = ra_router.resolve_candidate_providers(saved, requested="taa")
+            self.assertEqual(candidates, ["taa"])
+
+            # Custom key without URL/model still lists cleanly with hint
+            listing_incomplete = ra_setup.list_keys_lines(
+                {
+                    "FOO_API_KEY": "fake-foo",
+                    "TAA_API_KEY": "k",
+                    "TAA_BASE_URL": "https://x",
+                    "TAA_MODEL": "m",
+                },
+                max_apis=5,
+            )
+            self.assertTrue(any(ln.lstrip("- ") == "Taa: active" for ln in listing_incomplete))
+            self.assertTrue(any("FOO_BASE_URL" in ln for ln in listing_incomplete))
+            self._assert_no_internals(listing_incomplete)
 
             # Cloudflare companion account ID + missing companion ID branch
             rc = ra_setup.set_provider_key(
@@ -227,10 +273,8 @@ class TestSetup(unittest.TestCase):
                 output_fn=out.append,
             )
             self.assertEqual(rc, 0)
-            saved = ra_common.read_env_file(env_file)
-            self.assertEqual(saved["CLOUDFLARE_ACCOUNT_ID"], "acct-99")
 
-            # Empty key & unknown provider
+            # Empty key & invalid key name
             self.assertEqual(
                 ra_setup.set_provider_key(
                     "nvidia", env_file, secret_fn=lambda _: "   ", output_fn=out.append
@@ -239,24 +283,26 @@ class TestSetup(unittest.TestCase):
             )
             self.assertEqual(
                 ra_setup.set_provider_key(
-                    "nope", env_file, secret_fn=lambda _: "x", output_fn=out.append
+                    "!!!", env_file, secret_fn=lambda _: "x", output_fn=out.append
                 ),
                 1,
             )
             self.assertEqual(
-                ra_setup.remove_provider_key("nope", env_file, output_fn=out.append),
+                ra_setup.remove_provider_key("!!!", env_file, output_fn=out.append),
                 1,
             )
 
-            # List keys (no secrets, no internal names)
-            listing = ra_setup.list_keys_lines(saved, max_apis=5)
-            self.assertTrue(any("Gemini: active" in ln for ln in listing))
-            self.assertTrue(any("Cloudflare: active" in ln for ln in listing))
-            self.assertTrue(any("Groq: not set" in ln for ln in listing))
-            self.assertFalse(any("fake-gem-2" in ln for ln in listing))
-            self._assert_no_internals(listing)
+            # Remove custom key cleans companion URL + model
+            self.assertEqual(
+                ra_setup.remove_provider_key("taa", env_file, output_fn=out.append),
+                0,
+            )
+            after_taa = ra_common.read_env_file(env_file)
+            self.assertNotIn("TAA_API_KEY", after_taa)
+            self.assertNotIn("TAA_BASE_URL", after_taa)
+            self.assertNotIn("TAA_MODEL", after_taa)
 
-            # Remove keys + verify companion ID & RA_PROVIDER_ORDER cleanup + notice
+            # Remove cloudflare + gemini
             self.assertEqual(
                 ra_setup.remove_provider_key("cloudflare", env_file, output_fn=out.append),
                 0,

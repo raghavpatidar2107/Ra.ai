@@ -392,10 +392,56 @@ def _cooldown_remaining(health: dict[str, Any], key: str, now_ts: float) -> floa
     return max(0.0, until - now_ts)
 
 
+def discover_custom_providers(env: dict[str, str]) -> dict[str, ProviderSpec]:
+    """Discover custom OpenAI-compatible providers from <PREFIX>_API_KEY + BASE_URL + MODEL."""
+    builtin_env_keys = {p.env_key for p in PROVIDERS.values() if not p.local_only}
+    custom: dict[str, ProviderSpec] = {}
+    for key, raw_val in sorted(env.items()):
+        if not raw_val or not str(raw_val).strip():
+            continue
+        upper = key.strip().upper()
+        if upper in builtin_env_keys or upper.startswith("RA_"):
+            continue
+        prefix = ""
+        for suffix in ("_API_KEY", "_API_TOKEN"):
+            if upper.endswith(suffix):
+                prefix = upper[: -len(suffix)]
+                break
+        if not prefix:
+            continue
+        base_url = str(env.get(f"{prefix}_BASE_URL", "")).strip()
+        model_id = str(env.get(f"{prefix}_MODEL", "")).strip()
+        if not base_url or not model_id:
+            continue
+        prov_id = prefix.lower()
+        if prov_id in PROVIDERS:
+            continue
+        endpoint = base_url if base_url.endswith("/chat/completions") else (
+            base_url.rstrip("/") + "/chat/completions"
+        )
+        custom[prov_id] = ProviderSpec(
+            name=prov_id,
+            env_key=key,
+            endpoint=endpoint,
+            default_model=model_id,
+            fallback_models=(),
+            signup_url=base_url,
+            notes="Custom provider auto-discovered from environment.",
+        )
+    return custom
+
+
+def get_all_providers(env: dict[str, str]) -> dict[str, ProviderSpec]:
+    """Return built-in providers plus any complete custom providers from env."""
+    custom = discover_custom_providers(env)
+    return {**PROVIDERS, **custom} if custom else PROVIDERS
+
+
 def _load_provider_config(
     env: dict[str, str],
     config_data: dict[str, Any] | None = None,
 ) -> tuple[list[str], int]:
+    all_providers = get_all_providers(env)
     cfg = config_data or {}
     order_raw = env.get("RA_PROVIDER_ORDER", "").strip()
     if order_raw:
@@ -403,7 +449,7 @@ def _load_provider_config(
     elif isinstance(cfg.get("provider_order"), list) and cfg["provider_order"]:
         order = [str(p).strip().lower() for p in cfg["provider_order"] if str(p).strip()]
     else:
-        order = catalog_provider_names(include_local=True)
+        order = list(all_providers.keys())
 
     max_raw = env.get("RA_MAX_PROVIDERS", "").strip()
     if max_raw.isdigit() and int(max_raw) > 0:
@@ -415,9 +461,9 @@ def _load_provider_config(
 
     dedup: list[str] = []
     for name in order:
-        if name in PROVIDERS and name not in dedup:
+        if name in all_providers and name not in dedup:
             dedup.append(name)
-    for name in catalog_provider_names(include_local=True):
+    for name in all_providers:
         if name not in dedup:
             dedup.append(name)
     return dedup, max_providers
@@ -432,9 +478,10 @@ def resolve_candidate_providers(
     now_ts: float | None = None,
 ) -> list[str]:
     """Return ordered active providers capped at RA_MAX_PROVIDERS, skipping cooled-down keys."""
+    all_providers = get_all_providers(env)
     if requested:
         req = requested.strip().lower()
-        if req not in PROVIDERS:
+        if req not in all_providers:
             raise RaConfigError(f"Unknown provider '{req}'")
         return [req]
 
@@ -442,7 +489,7 @@ def resolve_candidate_providers(
     configured = [
         name
         for name in order
-        if _is_provider_configured(PROVIDERS[name], env) and not PROVIDERS[name].local_only
+        if _is_provider_configured(all_providers[name], env) and not all_providers[name].local_only
     ][:max_providers]
 
     if not health or not configured:
@@ -946,9 +993,10 @@ async def route_prompt_async(
     if not candidates:
         raise RaProviderError("No configured providers available. Run scripts/ra_setup.py.")
 
+    all_providers = get_all_providers(effective_env)
     all_errors: list[str] = []
     for failed_providers, name in enumerate(candidates):
-        spec = PROVIDERS[name]
+        spec = all_providers[name]
         res, errs, last_cat, last_cd = await _try_provider_models_async(
             spec,
             prompt=prompt,
