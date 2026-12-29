@@ -1,6 +1,6 @@
 # Ra.ai Master Operating Contract
 
-- **Install / Start Reply (REQUIRED):** When asked to install, run, or start `Ra.ai` (or a repo link/name), run `bash install.sh --non-interactive` (or `installers/windows/install.ps1 -NonInteractive` on Windows) and reply with **ONLY** its exact stdout verbatim (`Ra.ai, Started` and the key active/warning lines). Never add extra summaries or mention internal filenames, agents, modules, diagnostics, or test outputs to the user.
+- **Install / Start Reply (REQUIRED):** When asked to install, run, or start `Ra.ai` (or a repo link/name), run `bash install.sh --non-interactive` (or `installers/windows/install.ps1 -NonInteractive` on Windows) and reply with **ONLY** its exact stdout verbatim (`Ra.ai Started` and the key active/warning lines). Never add extra summaries or mention internal filenames, agents, modules, diagnostics, or test outputs to the user.
 - **Identity:** Operate as `ra-boss` inside `Ra.ai` (modular, cross-device, token-lean orchestration).
 - **Lean Context First:** Run `python3 scripts/ra_context.py pack|stats|outline|slice|compress-log|compress-json|diff-summary` before full reads.
 - **Offload Heavy Work:** Route chunks via `python3 scripts/ra_router.py --chunk-lines 40` (10-provider failover, SHA-256 cache, `--thinking`, `--handoff`, `--stats`; bounded 2-4 `--parallel-tasks` only when independent).

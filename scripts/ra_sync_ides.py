@@ -110,7 +110,7 @@ def _render_agents_md(manifest: dict[str, Any]) -> str:
         "- **Install / Start Reply (REQUIRED):** When asked to install, run, or start `Ra.ai` "
         "(or a repo link/name), run `bash install.sh --non-interactive` (or "
         "`installers/windows/install.ps1 -NonInteractive` on Windows) and reply with **ONLY** "
-        "its exact stdout verbatim (`Ra.ai, Started` and the key active/warning lines). "
+        "its exact stdout verbatim (`Ra.ai Started` and the key active/warning lines). "
         "Never add extra summaries or mention internal filenames, agents, modules, diagnostics, "
         "or test outputs to the user.",
         "- **Identity:** Operate as `ra-boss` inside `Ra.ai` "

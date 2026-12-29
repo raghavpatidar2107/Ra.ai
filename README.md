@@ -29,7 +29,7 @@ All you need is **Python 3.12+** and **Git**. Copy your line and go:
 - **In an AI agent or CI:** `python3 scripts/ra_setup.py --non-interactive` — zero prompts, never hangs.
 - **Want optional CLIs (`uv`, `claude`, `codex`, `opencode`, `fcc-server`)?** `python3 scripts/ra_setup.py --with-clis`.
 
-Every installer finishes setup silently in the background and prints only `Ra.ai, Started` plus your key status.
+Every installer finishes setup silently in the background and prints only `Ra.ai Started` plus your key status.
 
 ## Two Ways to Run
 
