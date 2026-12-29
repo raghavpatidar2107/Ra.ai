@@ -32,14 +32,13 @@ from ra_common import (
 DEFAULT_MAX_APIS = 5
 CLOUD_CATALOG: tuple[str, ...] = tuple(ra_router.catalog_provider_names(include_local=False))
 
-START_LINES: tuple[str, ...] = ("Ra.ai, Started",)
+START_LINES: tuple[str, ...] = ("Ra.ai Started",)
 
-NO_KEYS_WARNING_LINES: tuple[str, str] = (
-    "No keys were found in your account, so Ra.ai cannot run at full potential.",
-    "Go to Settings to add a key for full potential.",
+NO_KEYS_WARNING_LINES: tuple[str, ...] = (
+    "No API keys found. Add a key in Settings to unlock full performance.",
 )
-ACTIVE_KEYS_WARNING = "Active keys are used by Ra.ai."
-MANAGE_KEYS_LINE = "You can add, remove, or replace a key now and anytime."
+ACTIVE_KEYS_WARNING = "These active keys are used by Ra.ai."
+MANAGE_KEYS_LINE = "You can add, remove, or replace keys now or anytime."
 
 PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "cerebras": "Cerebras",
@@ -77,16 +76,16 @@ def format_key_notice(active: list[str], max_apis: int = DEFAULT_MAX_APIS) -> li
     labels = ", ".join(PROVIDER_DISPLAY_NAMES.get(name, name.title()) for name in active)
     if len(active) >= max_apis:
         return [
-            f"Keys active ({len(active)}): {labels}. Full set ready.",
+            f"Active keys ({len(active)}/{max(max_apis, len(active))}): "
+            f"{labels} — full set ready.",
             ACTIVE_KEYS_WARNING,
             MANAGE_KEYS_LINE,
         ]
     missing = max_apis - len(active)
     word = "key" if missing == 1 else "keys"
     return [
-        f"Keys active ({len(active)}/{max_apis}): {labels}. "
-        f"{missing} {word} missing compared to the maximum required count, so Ra.ai cannot run "
-        "at full potential.",
+        f"Active keys ({len(active)}/{max_apis}): {labels} — "
+        f"{missing} more {word} needed for full performance.",
         ACTIVE_KEYS_WARNING,
         MANAGE_KEYS_LINE,
     ]
@@ -184,10 +183,10 @@ async def run_setup_async(
         output_fn(line)
 
     if not doc_res["ok"]:
-        output_fn("Completed with a safety warning to review.")
+        output_fn("Safety check flagged an issue — please review setup.")
 
     if bound_repo:
-        output_fn(f"Repo bound permanently for this project: {bound_repo}")
+        output_fn(f"Project linked: {bound_repo}")
 
     return {
         "mode": "non-interactive" if non_interactive else "auto",
@@ -249,7 +248,7 @@ def set_provider_key(
     name = _resolve_provider_name(provider)
     if name is None:
         choices = ", ".join(PROVIDER_DISPLAY_NAMES.get(p, p) for p in CLOUD_CATALOG)
-        output_fn(f"Unknown provider '{provider}'. Choose one of: {choices}")
+        output_fn(f"Unknown provider '{provider}'. Available: {choices}.")
         return 1
     spec = ra_router.PROVIDERS[name]
     label = PROVIDER_DISPLAY_NAMES.get(name, name.title())
@@ -257,13 +256,13 @@ def set_provider_key(
     prompt_input = input_fn or input
     value = prompt_secret(f"Enter {label} key (hidden input): ").strip()
     if not value:
-        output_fn("No key entered; nothing changed.")
+        output_fn("No key entered — no changes made.")
         return 1
     updates: dict[str, str] = {spec.env_key: value}
     if spec.extra_env_key:
         extra = prompt_input(f"Enter {label} account ID: ").strip()
         if not extra:
-            output_fn("Account ID is required; nothing changed.")
+            output_fn(f"{label} Account ID is required — no changes made.")
             return 1
         updates[spec.extra_env_key] = extra
     existed = bool(read_env_file(env_file).get(spec.env_key, "").strip())
@@ -289,7 +288,7 @@ def remove_provider_key(
     name = _resolve_provider_name(provider)
     if name is None:
         choices = ", ".join(PROVIDER_DISPLAY_NAMES.get(p, p) for p in CLOUD_CATALOG)
-        output_fn(f"Unknown provider '{provider}'. Choose one of: {choices}")
+        output_fn(f"Unknown provider '{provider}'. Available: {choices}.")
         return 1
     spec = ra_router.PROVIDERS[name]
     label = PROVIDER_DISPLAY_NAMES.get(name, name.title())
@@ -301,7 +300,7 @@ def remove_provider_key(
     if removed:
         output_fn(f"{label} key removed.")
     else:
-        output_fn(f"{label} key was not set.")
+        output_fn(f"{label} key is not set.")
     effective_active = _effective_active_providers(env_file)
     for line in format_key_notice(effective_active, max_apis=max_apis):
         output_fn(line)

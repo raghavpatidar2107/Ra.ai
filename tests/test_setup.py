@@ -55,7 +55,7 @@ class TestSetup(unittest.TestCase):
                 )
             self.assertEqual(res["active_providers"], [])
             self.assertEqual(res["missing_keys"], 5)
-            self.assertEqual(lines[0], "Ra.ai, Started")
+            self.assertEqual(lines[0], "Ra.ai Started")
             self.assertEqual(
                 lines[1:], [*ra_setup.NO_KEYS_WARNING_LINES, ra_setup.MANAGE_KEYS_LINE]
             )
@@ -83,7 +83,7 @@ class TestSetup(unittest.TestCase):
             joined = "\n".join(lines)
             self.assertIn("NVIDIA", joined)
             self.assertIn("Gemini", joined)
-            self.assertIn("3 keys missing", joined)
+            self.assertIn("3 more keys needed", joined)
             self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, joined)
             self.assertIn(ra_setup.MANAGE_KEYS_LINE, joined)
             self.assertNotIn("turned off in Settings", joined)
@@ -112,7 +112,7 @@ class TestSetup(unittest.TestCase):
             self.assertEqual(len(res["active_providers"]), 5)
             self.assertEqual(res["missing_keys"], 0)
             joined = "\n".join(lines)
-            self.assertIn("Full set ready", joined)
+            self.assertIn("full set ready", joined)
             self.assertIn(ra_setup.ACTIVE_KEYS_WARNING, joined)
             self.assertIn(ra_setup.MANAGE_KEYS_LINE, joined)
             self.assertNotIn("turned off in Settings", joined)
@@ -120,7 +120,7 @@ class TestSetup(unittest.TestCase):
 
     def test_single_missing_key_grammar(self) -> None:
         notice = ra_setup.format_key_notice(["nvidia"], max_apis=2)
-        self.assertIn("1 key missing", notice[0])
+        self.assertIn("1 more key needed", notice[0])
         self.assertEqual(notice[1], ra_setup.ACTIVE_KEYS_WARNING)
         self.assertEqual(notice[2], ra_setup.MANAGE_KEYS_LINE)
 
@@ -169,7 +169,8 @@ class TestSetup(unittest.TestCase):
                 )
             self.assertFalse(res["doctor_ok"])
             self.assertEqual(res["bound_repo"], "octocat/Spoon-Knife")
-            self.assertTrue(any("safety warning" in ln for ln in lines))
+            self.assertTrue(any("Safety check flagged" in ln for ln in lines))
+            self.assertTrue(any("Project linked: octocat/Spoon-Knife" in ln for ln in lines))
             self._assert_no_internals(lines)
 
         self.assertEqual(ra_setup.main(["--non-interactive"]), 0)
@@ -271,7 +272,7 @@ class TestSetup(unittest.TestCase):
                 ra_setup.remove_provider_key("gemini", env_file, output_fn=out.append),
                 0,
             )
-            self.assertIn("Gemini key was not set.", out)
+            self.assertIn("Gemini key is not set.", out)
             self.assertEqual(out[-1], ra_setup.MANAGE_KEYS_LINE)
             self._assert_no_internals(out)
 
