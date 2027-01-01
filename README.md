@@ -27,14 +27,13 @@ All you need is **Python 3.12+** and **Git**. Copy your line and go:
 - **Just trying it (0 keys):** Run the installer and start building immediately. No API key needed.
 - **In your terminal:** Core setup finishes first, then `python3 scripts/ra_setup.py` opens cleanly for you.
 - **In an AI agent or CI:** `python3 scripts/ra_setup.py --non-interactive` — zero prompts, never hangs.
-- **Want optional CLIs (`uv`, `claude`, `codex`, `opencode`, `fcc-server`)?** `python3 scripts/ra_setup.py --with-clis`.
 
 Every installer finishes setup silently in the background and prints only `Ra.ai Started` plus your key status.
 
 ## Two Ways to Run
 
 - **0-API Mode:** All 6 agents, 6 skills, 4-IDE configs, local context tools, SQLite memory, and optional modules work out of the box with your IDE's built-in model (or local Ollama).
-- **Multi-API Failover Pool (10 choices, up to 5 active):** Pool 9 no-card free cloud providers + optional Ollama into one automatic chain. If a key hits a limit, goes down, or retires a model, `Ra.ai` switches to the next healthy one on its own.
+- **Multi-API Failover Pool (10 presets + any custom key, up to 5 active):** Pool the 9 no-card free cloud presets, optional Ollama, or any custom `*_API_KEY` + `*_BASE_URL` + `*_MODEL` into one automatic chain. If a key hits a limit, goes down, or retires a model, `Ra.ai` switches to the next healthy one on its own.
 
 ## Your First Run — How the Team Works
 
@@ -84,7 +83,6 @@ Project memory and task state live cleanly in `.ra/memory.db` and `.ra/handoff.j
 python3 scripts/ra_doctor.py
 python3 scripts/ra_setup.py
 python3 scripts/ra_setup.py --non-interactive
-python3 scripts/ra_setup.py --with-clis
 python3 scripts/ra_sync_ides.py
 python3 scripts/ra_sync_ides.py --check
 

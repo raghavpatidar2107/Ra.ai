@@ -66,11 +66,33 @@ flowchart TD
 
 | Script | What it does |
 | :--- | :--- |
-| `scripts/ra_common.py` | Shared foundation: errors, secret/brand regexes, redacting JSON logger, `retry_async`, proxy-safe HTTP/FS/SQLite/subprocess, atomic `.ra/handoff.json`, token estimator |
-| `scripts/ra_router.py` | 10-provider failover pool (9 cloud + Ollama), self-healing model fallback, SHA-256 response cache, efficiency `--stats`, `--thinking` control, bounded `2-4` parallel workers |
-| `scripts/ra_setup.py` | One-shot auto-setup, account key auto-pickup, clean English warnings, permanent repo binding, hidden key input (`chmod 600` `.env`) |
-| `scripts/ra_context.py` | Zero-token file prep: `stats`, AST/heading `outline`, line `slice`, log dedup, JSON/JSONL schema compressor, `diff-summary` |
+| `scripts/ra_common.py` | Shared foundation: errors, secret/brand regexes, redacting JSON logger, `retry_async`, proxy-safe HTTP/FS/SQLite/subprocess, Windows `HKLM`/`HKCU` env loader, atomic `.ra/handoff.json`, token estimator |
+| `scripts/ra_router.py` | 10 built-in presets + dynamic custom providers, self-healing model fallback, SHA-256 response cache, efficiency `--stats`, `--thinking` control, bounded `2-4` parallel workers |
+| `scripts/ra_setup.py` | One-shot auto-setup, dynamic `*_API_KEY` / `*_API_TOKEN` pickup, clean English notices, permanent repo binding, hidden key input (`chmod 600` `.env`), cooldown auto-clear on replace |
+| `scripts/ra_context.py` | Zero-token file prep: `pack`, `stats`, AST/heading `outline`, line `slice`, log dedup, JSON/JSONL schema compressor, `diff-summary`, stdin (`-`) piping |
 | `scripts/ra_memory.py` | Zero-token SQLite FTS5/BM25 project memory with `sync-handoff`, `compact`, and leak-free connection closing |
 | `scripts/ra_module.py` | Optional isolated venv/tool installer (no `shell=True`, path-traversal blocked, OSI license policy enforced) |
-| `scripts/ra_sync_ides.py` | Syncs `core/` out to all 4 IDEs while keeping `AGENTS.md < 45` lines and Antigravity under `20,000` tokens |
-| `scripts/ra_doctor.py` | One-command checkup: OS/RAM/GPU, `:8082`, provider health, 4-IDE sync, secret scan, and branding audit |
+| `scripts/ra_sync_ides.py` | Syncs `core/` out to all 4 IDEs with `--check` drift guard while keeping `AGENTS.md < 45` lines and Antigravity under `20,000` tokens |
+| `scripts/ra_doctor.py` | One-command checkup: OS/RAM/GPU, `:8082`, provider health, 4-IDE sync, cache telemetry, secret scan, and branding audit |
+
+## Passing State via `.ra/handoff.json`
+
+Instead of re-reading huge chat histories, agents swap one tiny JSON snapshot atomically via `ra_common.read_handoff_async` and `ra_common.write_handoff_async`:
+
+```json
+{
+  "task_id": "2026-12-22-example",
+  "stage": "BUILD",
+  "owner": "ra-builder",
+  "active_skills": ["ra-build-ship", "ra-token-guard"],
+  "changed_files": ["scripts/ra_router.py"],
+  "decisions": ["Use automatic account key pool with cooldown failover"],
+  "updated_at": "2026-12-22T09:00:00+00:00"
+}
+```
+
+## Keeping Parallel Helpers Smart
+
+- **Default:** Stay single-thread (`ra-boss` + 1 focused worker). Faster, cleaner, way fewer tokens.
+- **When to fan out:** Spin up **2–4 bounded helpers** (`--parallel-tasks <json>`) *only* when tasks truly don't depend on each other — multi-source research, non-overlapping file audits, or independent bulk chunks.
+- **Clean exit:** Every helper hands back a short JSON summary and shuts down right away. Zero lingering context burn.

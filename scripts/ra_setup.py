@@ -203,12 +203,10 @@ async def run_setup_async(
     env_file: Path | None = None,
     max_apis: int = DEFAULT_MAX_APIS,
     non_interactive: bool = False,
-    with_clis: bool = False,
     repo_message: str = "",
     output_fn: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     """Run one-shot automatic onboarding without manual prompts or internal leakage."""
-    del with_clis  # Kept for CLI backwards compatibility; no extra add-on prompts.
     target_env = env_file if env_file is not None else root / ".env"
     merged_env = load_env_with_defaults(target_env)
 
@@ -392,7 +390,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--env-file", default="")
     parser.add_argument("--max-apis", type=int, default=DEFAULT_MAX_APIS)
     parser.add_argument("--non-interactive", action="store_true")
-    parser.add_argument("--with-clis", action="store_true")
     parser.add_argument("--bind-repo", default="")
     parser.add_argument("--list-keys", action="store_true")
     parser.add_argument("--set-key", default="")
@@ -421,7 +418,6 @@ async def _async_main(argv: list[str] | None = None) -> int:
         env_file=env_path,
         max_apis=max_apis,
         non_interactive=args.non_interactive,
-        with_clis=args.with_clis,
         repo_message=args.bind_repo,
     )
     return 0
