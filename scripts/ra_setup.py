@@ -7,7 +7,6 @@ import argparse
 import asyncio
 import getpass
 import json
-import os
 import re
 import sys
 from collections.abc import Callable
@@ -23,6 +22,7 @@ import ra_sync_ides
 from ra_common import (
     HANDOFF_DEFAULT,
     REPO_ROOT,
+    load_env_with_defaults,
     read_env_file,
     read_handoff_async,
     remove_env_keys,
@@ -34,7 +34,8 @@ DEFAULT_MAX_APIS = 5
 START_LINES: tuple[str, ...] = ("Ra.ai Started",)
 
 NO_KEYS_WARNING_LINES: tuple[str, ...] = (
-    "No API keys found. Add a key in Settings to unlock full performance.",
+    "No API keys found. Add a key in Settings (remote) or save one locally "
+    "to unlock full performance.",
 )
 ACTIVE_KEYS_WARNING = "These active keys are used by Ra.ai."
 MANAGE_KEYS_LINE = "You can add, remove, or replace keys now or anytime."
@@ -173,10 +174,8 @@ async def bind_repo_if_requested_async(
 
 
 def _effective_active_keys(env_file: Path) -> list[str]:
-    """Return active env key names combining local .env with process environment."""
-    merged = dict(read_env_file(env_file))
-    merged.update(os.environ)
-    return detect_configured_keys(merged)
+    """Return active env key names combining Windows user env, .env, and os.environ."""
+    return detect_configured_keys(load_env_with_defaults(env_file))
 
 
 def _clear_provider_cooldown_sync(provider_id: str, env_file: Path) -> None:
@@ -211,8 +210,7 @@ async def run_setup_async(
     """Run one-shot automatic onboarding without manual prompts or internal leakage."""
     del with_clis  # Kept for CLI backwards compatibility; no extra add-on prompts.
     target_env = env_file if env_file is not None else root / ".env"
-    merged_env = dict(read_env_file(target_env))
-    merged_env.update(os.environ)
+    merged_env = load_env_with_defaults(target_env)
 
     active_keys = detect_configured_keys(merged_env)
     enabled_keys = active_keys[:max_apis] if max_apis > 0 else active_keys
@@ -409,8 +407,7 @@ async def _async_main(argv: list[str] | None = None) -> int:
     max_apis = max(1, args.max_apis)
 
     if args.list_keys:
-        merged = dict(read_env_file(env_path))
-        merged.update(os.environ)
+        merged = load_env_with_defaults(env_path)
         for line in list_keys_lines(merged, max_apis=max_apis):
             print(line)
         return 0

@@ -274,10 +274,40 @@ def remove_env_keys(path: Path, keys: Sequence[str]) -> list[str]:
     return removed
 
 
+def _read_windows_user_env() -> dict[str, str]:
+    """Read Windows User Environment Variables from HKCU\\Environment (no-op on POSIX)."""
+    if os.name != "nt":
+        return {}
+    try:
+        import importlib
+
+        winreg: Any = importlib.import_module("winreg")
+    except ImportError:
+        return {}
+    values: dict[str, str] = {}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as reg_key:
+            idx = 0
+            while True:
+                try:
+                    name, val, _ = winreg.EnumValue(reg_key, idx)
+                except OSError:
+                    break
+                idx += 1
+                if isinstance(name, str) and isinstance(val, str):
+                    cleaned = val.strip()
+                    if cleaned:
+                        values[name] = cleaned
+    except OSError:
+        return {}
+    return values
+
+
 def load_env_with_defaults(env_path: Path | None = None) -> dict[str, str]:
-    """Merge .env values underneath os.environ (process env takes precedence)."""
+    """Merge Windows user env < .env < os.environ (process env takes precedence)."""
     path = env_path if env_path is not None else REPO_ROOT / ".env"
-    merged = read_env_file(path)
+    merged = _read_windows_user_env()
+    merged.update(read_env_file(path))
     merged.update(os.environ)
     return merged
 

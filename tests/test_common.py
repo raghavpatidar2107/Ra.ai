@@ -12,6 +12,7 @@ import threading
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS) not in sys.path:
@@ -234,6 +235,70 @@ class TestCommon(unittest.TestCase):
         self.assertIn("...[truncated]...", mid)
         self.assertTrue(mid.startswith("HEAD"))
         self.assertTrue(mid.endswith("TAIL"))
+
+    def test_read_windows_user_env_noop_on_posix(self) -> None:
+        if os.name != "nt":
+            self.assertEqual(ra_common._read_windows_user_env(), {})
+
+        class _FakeKey:
+            def __enter__(self) -> _FakeKey:
+                return self
+
+            def __exit__(self, *args: Any) -> None:
+                return None
+
+        class _FakeWinreg:
+            HKEY_CURRENT_USER = 1
+
+            def __init__(self, items: list[tuple[Any, Any, int]], fail: bool = False) -> None:
+                self._items = items
+                self._fail = fail
+
+            def OpenKey(self, root: Any, subkey: str) -> _FakeKey:
+                if self._fail:
+                    raise OSError("denied")
+                return _FakeKey()
+
+            def EnumValue(self, key: Any, idx: int) -> tuple[Any, Any, int]:
+                if idx >= len(self._items):
+                    raise OSError("done")
+                return self._items[idx]
+
+        fake_mod = _FakeWinreg([("WIN_KEY", "  val  ", 1), ("EMPTY", "  ", 1), (123, "bad", 1)])
+        with (
+            patch.object(ra_common.os, "name", "nt"),
+            patch("importlib.import_module", return_value=fake_mod),
+        ):
+            self.assertEqual(ra_common._read_windows_user_env(), {"WIN_KEY": "val"})
+
+        with (
+            patch.object(ra_common.os, "name", "nt"),
+            patch("importlib.import_module", return_value=_FakeWinreg([], fail=True)),
+        ):
+            self.assertEqual(ra_common._read_windows_user_env(), {})
+
+        with (
+            patch.object(ra_common.os, "name", "nt"),
+            patch("importlib.import_module", side_effect=ImportError("no winreg")),
+        ):
+            self.assertEqual(ra_common._read_windows_user_env(), {})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            env_path.write_text("FROM_FILE=1\nOVERRIDE=file\n", encoding="utf-8")
+            with (
+                patch.object(
+                    ra_common,
+                    "_read_windows_user_env",
+                    return_value={"FROM_REG": "reg", "OVERRIDE": "reg"},
+                ),
+                patch.dict(os.environ, {"FROM_PROC": "proc"}, clear=False),
+            ):
+                merged = ra_common.load_env_with_defaults(env_path)
+            self.assertEqual(merged["FROM_REG"], "reg")
+            self.assertEqual(merged["FROM_FILE"], "1")
+            self.assertEqual(merged["OVERRIDE"], "file")
+            self.assertEqual(merged["FROM_PROC"], "proc")
 
 
 if __name__ == "__main__":

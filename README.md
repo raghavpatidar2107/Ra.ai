@@ -129,7 +129,8 @@ python3 scripts/ra_setup.py --set-key <provider>      # add or replace a key
 python3 scripts/ra_setup.py --remove-key <provider>   # remove a key
 ```
 
-You can also add, remove, or replace keys anytime in **Settings** (`Environment / Network Secrets`).
+- **Remote / Cloud chats:** Add, remove, or replace keys in **Settings → Environments** (*Network secrets* recommended, or *Environment variables*).
+- **Local computer (Windows / macOS / Linux):** Use the commands above (saved to local `.env`), or set Windows User Environment Variables / shell `export`. *(Antigravity's Settings → Environments only injects into remote cloud chats, not local PowerShell/Python.)*
 
 ## Dig Deeper
 
