@@ -121,16 +121,28 @@ python3 scripts/ra_module.py uninstall data
 
 ## Managing Your Keys Anytime
 
-Add, swap, remove, or check keys for any provider (`nvidia`, `gemini`, `groq`, `cerebras`, `mistral`, `openrouter`, `sambanova`, `cloudflare`, `zai`, `ollama`) whenever you want. Input is hidden and never printed back:
+`Ra.ai` automatically detects **any** `*_API_KEY` or `*_API_TOKEN` you save — using the exact name you saved (for example: `NVIDIA_API_KEY` → `Nvidia`, `GEMINI_API_KEY` → `Gemini`, `DEEPSEEK_API_KEY` → `Deepseek`, `TAA_API_KEY` → `Taa`). It is **not** limited to the 9 built-in cloud presets + Ollama.
+
+### Option 1: Windows Settings (recommended — works across all apps & local chats)
+
+1. Press the **Windows key**.
+2. Search **`Edit environment variables for your account`** and press **Enter**.
+3. Under **User variables**, click **New...**.
+4. Add each variable name and paste its API key, then click **OK** (examples: `NVIDIA_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`).
+5. Click **OK** to save and close.
+
+### Option 2: Terminal / PowerShell (saves privately to local `.env`, hidden input)
 
 ```bash
 python3 scripts/ra_setup.py --list-keys
-python3 scripts/ra_setup.py --set-key <provider>      # add or replace a key
+python3 scripts/ra_setup.py --set-key <provider>      # add or replace any key (e.g. nvidia, gemini, deepseek)
 python3 scripts/ra_setup.py --remove-key <provider>   # remove a key
 ```
+*(On Windows PowerShell, use `python scripts\ra_setup.py ...`. For any custom provider outside the built-in presets, also set `<NAME>_BASE_URL` and `<NAME>_MODEL` so `Ra.ai` can send requests to it.)*
 
-- **Remote / Cloud chats:** Add, remove, or replace keys in **Settings → Environments** (*Network secrets* recommended, or *Environment variables*).
-- **Local computer (Windows / macOS / Linux):** Use the commands above (saved to local `.env`), or set Windows User Environment Variables / shell `export`. *(Antigravity's Settings → Environments only injects into remote cloud chats, not local PowerShell/Python.)*
+### Remote / Cloud Chats
+
+- Add, remove, or replace keys in **Settings → Environments** (*Network secrets* recommended, or *Environment variables*). *(Antigravity's Settings → Environments only injects into remote cloud chats, not local Windows PowerShell/Python.)*
 
 ## Dig Deeper
 
