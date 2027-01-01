@@ -275,7 +275,7 @@ def remove_env_keys(path: Path, keys: Sequence[str]) -> list[str]:
 
 
 def _read_windows_user_env() -> dict[str, str]:
-    """Read Windows User Environment Variables from HKCU\\Environment (no-op on POSIX)."""
+    """Read Windows System (HKLM) and User (HKCU) Environment Variables (no-op on POSIX)."""
     if os.name != "nt":
         return {}
     try:
@@ -285,21 +285,29 @@ def _read_windows_user_env() -> dict[str, str]:
     except ImportError:
         return {}
     values: dict[str, str] = {}
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as reg_key:
-            idx = 0
-            while True:
-                try:
-                    name, val, _ = winreg.EnumValue(reg_key, idx)
-                except OSError:
-                    break
-                idx += 1
-                if isinstance(name, str) and isinstance(val, str):
-                    cleaned = val.strip()
-                    if cleaned:
-                        values[name] = cleaned
-    except OSError:
-        return {}
+    targets = (
+        (
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        ),
+        (winreg.HKEY_CURRENT_USER, "Environment"),
+    )
+    for hive, subkey in targets:
+        try:
+            with winreg.OpenKey(hive, subkey) as reg_key:
+                idx = 0
+                while True:
+                    try:
+                        name, val, _ = winreg.EnumValue(reg_key, idx)
+                    except OSError:
+                        break
+                    idx += 1
+                    if isinstance(name, str) and isinstance(val, str):
+                        cleaned = val.strip()
+                        if cleaned:
+                            values[name] = cleaned
+        except OSError:
+            continue
     return values
 
 

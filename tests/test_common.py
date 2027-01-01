@@ -248,32 +248,52 @@ class TestCommon(unittest.TestCase):
                 return None
 
         class _FakeWinreg:
+            HKEY_LOCAL_MACHINE = 0
             HKEY_CURRENT_USER = 1
 
-            def __init__(self, items: list[tuple[Any, Any, int]], fail: bool = False) -> None:
-                self._items = items
+            def __init__(
+                self,
+                items_by_hive: dict[int, list[tuple[Any, Any, int]]],
+                fail: bool = False,
+            ) -> None:
+                self._items_by_hive = items_by_hive
+                self._current: list[tuple[Any, Any, int]] = []
                 self._fail = fail
 
             def OpenKey(self, root: Any, subkey: str) -> _FakeKey:
                 if self._fail:
                     raise OSError("denied")
+                self._current = self._items_by_hive.get(int(root), [])
                 return _FakeKey()
 
             def EnumValue(self, key: Any, idx: int) -> tuple[Any, Any, int]:
-                if idx >= len(self._items):
+                if idx >= len(self._current):
                     raise OSError("done")
-                return self._items[idx]
+                return self._current[idx]
 
-        fake_mod = _FakeWinreg([("WIN_KEY", "  val  ", 1), ("EMPTY", "  ", 1), (123, "bad", 1)])
+        fake_mod = _FakeWinreg(
+            {
+                0: [("SYS_KEY", "sys", 1), ("SHARED", "from_sys", 1)],
+                1: [
+                    ("WIN_KEY", "  val  ", 1),
+                    ("SHARED", "from_usr", 1),
+                    ("EMPTY", "  ", 1),
+                    (123, "bad", 1),
+                ],
+            }
+        )
         with (
             patch.object(ra_common.os, "name", "nt"),
             patch("importlib.import_module", return_value=fake_mod),
         ):
-            self.assertEqual(ra_common._read_windows_user_env(), {"WIN_KEY": "val"})
+            self.assertEqual(
+                ra_common._read_windows_user_env(),
+                {"SYS_KEY": "sys", "WIN_KEY": "val", "SHARED": "from_usr"},
+            )
 
         with (
             patch.object(ra_common.os, "name", "nt"),
-            patch("importlib.import_module", return_value=_FakeWinreg([], fail=True)),
+            patch("importlib.import_module", return_value=_FakeWinreg({}, fail=True)),
         ):
             self.assertEqual(ra_common._read_windows_user_env(), {})
 
